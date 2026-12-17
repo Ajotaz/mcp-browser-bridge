@@ -61,6 +61,8 @@ en Windows; se puede cambiar con la variable `MBB_DATA_DIR`):
 - `site_profiles`: host → perfil/cuenta; al abrir un sitio se usa el perfil asignado.
 - El navegador se lanza con `--remote-debugging-port` y su propio `--user-data-dir`; no se inyectan
   cookies ni credenciales.
+- El panel local (`http://127.0.0.1:8791/`) permite **editar `config.json`** (navegador, perfiles y
+  perfil por sitio) y copiar la configuración MCP lista para el cliente.
 
 ## Herramientas MCP
 
