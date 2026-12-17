@@ -9,12 +9,20 @@ perfil es una cuenta con su sesión ya iniciada.
 
 ## Uso
 
+Al abrir el ejecutable sin argumentos se inicia la **app de escritorio**: ventana nativa
+(MCP Browser Bridge) y panel local en <http://127.0.0.1:8791/>. En Windows hay un instalador
+NSIS (`MCP Browser Bridge_<version>_x64-setup.exe`) en las *Releases*: instala la app por usuario y
+crea el acceso directo; no hay pasos adicionales.
+
 ```
-mcp-browser-bridge mcp      servidor MCP por stdio (para tu cliente MCP)
-mcp-browser-bridge web      versión web con login y plan de pago
-mcp-browser-bridge status   estado y configuración
+mcp-browser-bridge           app de escritorio (ventana + panel local)
+mcp-browser-bridge mcp       servidor MCP por stdio (para tu cliente MCP)
+mcp-browser-bridge web       versión web con login y plan de pago
+mcp-browser-bridge panel     solo el panel local (sin ventana)
+mcp-browser-bridge status    estado y configuración
 mcp-browser-bridge --version
 ```
+
 
 Ejemplo de configuración en un cliente MCP:
 

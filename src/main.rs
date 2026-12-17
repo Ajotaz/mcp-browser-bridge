@@ -2,6 +2,7 @@ mod ai;
 mod browser;
 mod config;
 mod mcp;
+mod panel;
 mod web;
 
 use std::collections::HashMap;
@@ -15,50 +16,71 @@ pub struct App {
     pub active: Mutex<Option<(String, u16)>>,
 }
 
-#[tokio::main]
-async fn main() {
+fn block_on<F: std::future::Future>(f: F) -> F::Output {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(f)
+}
+
+fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mode = args.first().map(|s| s.as_str()).unwrap_or("");
-    if mode == "--version" || mode == "-V" {
-        println!("mcp-browser-bridge {VERSION}");
-        return;
-    }
-    if mode == "web" {
-        if let Err(e) = web::run().await {
-            eprintln!("error: {e}");
-            std::process::exit(1);
+    match mode {
+        "--version" | "-V" => {
+            println!("mcp-browser-bridge {VERSION}");
         }
-        return;
+        "web" => {
+            if let Err(e) = block_on(web::run()) {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        }
+        "panel" => {
+            if let Err(e) = block_on(panel::serve()) {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        }
+        "mcp" => {
+            block_on(async {
+                let app = panel::nuevo_app();
+                mcp::run(app).await;
+            });
+        }
+        "status" => {
+            let app = panel::nuevo_app();
+            let exe = browser::resolve_exe(&app.cfg).ok();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "version": VERSION,
+                    "data_dir": config::data_dir().display().to_string(),
+                    "config_path": config::Config::path().display().to_string(),
+                    "browser": app.cfg.browser,
+                    "browser_exe": exe.map(|p| p.display().to_string()),
+                    "default_profile": app.cfg.default_profile,
+                    "profiles": app.cfg.known_profiles(),
+                    "site_profiles": app.cfg.site_profiles
+                }))
+                .unwrap_or_default()
+            );
+        }
+        _ => iniciar_escritorio(),
     }
-    let app = App {
-        cfg: config::Config::load(),
-        launcher: Mutex::new(HashMap::new()),
-        active: Mutex::new(None),
-    };
-    if mode == "mcp" {
-        mcp::run(app).await;
-        return;
+}
+
+/// App de escritorio: ventana nativa (Tauri) + panel local en 127.0.0.1:8781.
+fn iniciar_escritorio() {
+    std::thread::spawn(|| {
+        if let Err(e) = block_on(panel::serve()) {
+            eprintln!("panel: {e}");
+        }
+    });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    if let Err(e) = tauri::Builder::default().run(tauri::generate_context!()) {
+        eprintln!("error de la ventana: {e}");
+        std::process::exit(1);
     }
-    if mode == "status" {
-        let exe = browser::resolve_exe(&app.cfg).ok();
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&serde_json::json!({
-                "version": VERSION,
-                "data_dir": config::data_dir().display().to_string(),
-                "config_path": config::Config::path().display().to_string(),
-                "browser": app.cfg.browser,
-                "browser_exe": exe.map(|p| p.display().to_string()),
-                "default_profile": app.cfg.default_profile,
-                "profiles": app.cfg.known_profiles(),
-                "site_profiles": app.cfg.site_profiles
-            }))
-            .unwrap_or_default()
-        );
-        return;
-    }
-    println!("MCP Browser Bridge {VERSION}");
-    println!("uso: mcp-browser-bridge mcp     servidor MCP por stdio (configúralo en tu cliente MCP)");
-    println!("     mcp-browser-bridge web     versión web con login");
-    println!("     mcp-browser-bridge status  estado y configuración");
 }
