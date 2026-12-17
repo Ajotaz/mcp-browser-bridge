@@ -90,12 +90,36 @@ fn main() {
     }
 }
 
-/// App de escritorio: ventana nativa (Tauri) + panel local en 127.0.0.1:8781.
+/// App de escritorio: ventana nativa (Tauri) + panel local.
 fn iniciar_escritorio() {
     std::thread::spawn(|| {
         if let Err(e) = block_on(panel::serve()) {
             eprintln!("panel: {e}");
         }
+    });
+    // Conexión testigo: mantiene viva la sesión CDP con el Chrome real mientras la app esté
+    // abierta, de modo que el permiso "Allow remote debugging" (una vez por Chrome) no se pida
+    // otra vez al reiniciar el cliente MCP.
+    std::thread::spawn(|| {
+        block_on(async {
+            loop {
+                let activo = panel::nuevo_app().cfg().chrome_real;
+                if activo {
+                    if browser::detectar_real().await.is_none() {
+                        let _ = sesiones::activar_depuracion("chrome").await;
+                        if browser::detectar_real().await.is_none() {
+                            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                            continue;
+                        }
+                    }
+                    // latido: detectar_real ya consulta Browser.getVersion por la conexión viva
+                    if browser::detectar_real().await.is_none() {
+                        browser::reset_real().await;
+                    }
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+            }
+        });
     });
     std::thread::sleep(std::time::Duration::from_millis(300));
     if let Err(e) = tauri::Builder::default().run(tauri::generate_context!()) {

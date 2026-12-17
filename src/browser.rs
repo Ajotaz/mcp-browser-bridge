@@ -375,6 +375,11 @@ async fn ws_real(ws_url: &str, target: Option<&str>, method: &str, params: Value
 
 /// Busca un navegador en marcha con la depuración remota oficial (DevToolsActivePort).
 /// Devuelve (navegador, ws_url del navegador).
+/// Cierra la conexión persistente al Chrome real (para reconectar tras un cierre de Chrome).
+pub async fn reset_real() {
+    *REAL_WS.lock().await = None;
+}
+
 pub async fn detectar_real() -> Option<(String, String)> {
     for (nav, base) in crate::sesiones::fuentes() {
         let act = base.join("DevToolsActivePort");
@@ -398,6 +403,7 @@ pub async fn detectar_real() -> Option<(String, String)> {
         if ws_real(&ws, None, "Browser.getVersion", json!({})).await.is_ok() {
             return Some((nav, ws));
         }
+        *REAL_WS.lock().await = None;
     }
     None
 }

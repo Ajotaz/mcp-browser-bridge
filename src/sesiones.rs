@@ -341,6 +341,9 @@ pub async fn activar_depuracion(navegador: &str) -> Result<Value, String> {
     }
     let act = base.join("DevToolsActivePort");
     let mut lanzado = false;
+    if act.exists() && crate::browser::detectar_real().await.is_none() {
+        let _ = std::fs::remove_file(&act);
+    }
     if !act.exists() {
         if let Some(exe) = crate::browser::exe_de(&nav) {
             let _ = std::process::Command::new(exe).spawn();
