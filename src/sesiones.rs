@@ -1,0 +1,228 @@
+use crate::config::{data_dir, Config};
+use crate::App;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+/// Bases de datos de usuario de los navegadores Chromium instalados.
+fn fuentes() -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    if cfg!(windows) {
+        if let Some(base) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            for (nav, rel) in [
+                ("chrome", r"Google\Chrome\User Data"),
+                ("edge", r"Microsoft\Edge\User Data"),
+                ("brave", r"BraveSoftware\Brave-Browser\User Data"),
+            ] {
+                let p = base.join(rel);
+                if p.exists() {
+                    out.push((nav.to_string(), p));
+                }
+            }
+        }
+    } else if cfg!(target_os = "macos") {
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            for (nav, rel) in [
+                ("chrome", "Library/Application Support/Google/Chrome"),
+                ("edge", "Library/Application Support/Microsoft Edge"),
+                ("brave", "Library/Application Support/BraveSoftware/Brave-Browser"),
+            ] {
+                let p = home.join(rel);
+                if p.exists() {
+                    out.push((nav.to_string(), p));
+                }
+            }
+        }
+    } else if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        for (nav, rel) in [
+            ("chrome", ".config/google-chrome"),
+            ("edge", ".config/microsoft-edge"),
+            ("brave", ".config/BraveSoftware/Brave-Browser"),
+        ] {
+            let p = home.join(rel);
+            if p.exists() {
+                out.push((nav.to_string(), p));
+            }
+        }
+    }
+    out
+}
+
+fn leer_local_state(base: &Path) -> Value {
+    std::fs::read_to_string(base.join("Local State"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(Value::Null)
+}
+
+/// Lista las sesiones/perfiles existentes que el usuario puede importar.
+pub fn listar() -> Value {
+    let mut sesiones: Vec<Value> = Vec::new();
+    for (nav, base) in fuentes() {
+        let ls = leer_local_state(&base);
+        if let Some(ic) = ls.pointer("/profile/info_cache").and_then(|v| v.as_object()) {
+            for (dir, info) in ic {
+                let carpeta = base.join(dir);
+                if !carpeta.exists() {
+                    continue;
+                }
+                let cookies = carpeta.join("Network").join("Cookies");
+                sesiones.push(json!({
+                    "navegador": nav,
+                    "dir": dir,
+                    "nombre": info.get("name").and_then(|v| v.as_str()).unwrap_or(dir),
+                    "correo": info.get("user_name").and_then(|v| v.as_str()).unwrap_or(""),
+                    "tiene_cookies": cookies.exists(),
+                    "ruta": base.display().to_string()
+                }));
+            }
+        }
+    }
+    json!({"ok": true, "sesiones": sesiones})
+}
+
+fn copiar_dir(origen: &Path, destino: &Path, profundidad: usize) -> Result<(), String> {
+    if profundidad > 6 {
+        return Ok(());
+    }
+    std::fs::create_dir_all(destino).map_err(|e| e.to_string())?;
+    for entrada in std::fs::read_dir(origen).map_err(|e| e.to_string())? {
+        let Ok(entrada) = entrada else { continue };
+        let nombre = entrada.file_name();
+        let src = entrada.path();
+        // Se ignoran bases de datos bloqueadas y ficheros volátiles.
+        let nombre_txt = nombre.to_string_lossy();
+        if nombre_txt.ends_with("-journal") || nombre_txt.ends_with("-wal") || nombre_txt.ends_with("-shm") {
+            continue;
+        }
+        let dst = destino.join(&nombre);
+        if src.is_dir() {
+            copiar_dir(&src, &dst, profundidad + 1)?;
+        } else if src.is_file() {
+            let _ = std::fs::copy(&src, &dst);
+        }
+    }
+    Ok(())
+}
+
+fn contar_y_filtrar_cookies(ruta: &Path, sitios: Option<&[String]>) -> Result<(usize, usize), String> {
+    if !ruta.exists() {
+        return Ok((0, 0));
+    }
+    let conn = rusqlite::Connection::open(ruta).map_err(|e| format!("Cookies: {e}"))?;
+    let mut stmt = conn
+        .prepare("SELECT rowid, host_key FROM cookies")
+        .map_err(|e| e.to_string())?;
+    let filas: Vec<(i64, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .collect();
+    let total = filas.len();
+    let Some(sitios) = sitios.filter(|s| !s.is_empty()) else {
+        return Ok((total, total));
+    };
+    let permitidos: Vec<String> = sitios.iter().map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect();
+    let mut conservadas = 0usize;
+    for (rowid, host) in &filas {
+        let h = host.trim_start_matches('.').to_ascii_lowercase();
+        let vale = permitidos.iter().any(|s| {
+            h == *s || h.ends_with(&format!(".{s}")) || s.ends_with(&format!(".{h}"))
+        });
+        if vale {
+            conservadas += 1;
+        } else {
+            let _ = conn.execute("DELETE FROM cookies WHERE rowid = ?1", [rowid]);
+        }
+    }
+    Ok((conservadas, total))
+}
+
+/// Importa un perfil/sesión existente del navegador del usuario al perfil de la app.
+pub fn importar(
+    app: &App,
+    navegador: &str,
+    dir: &str,
+    destino: &str,
+    sitios: Option<&[String]>,
+    asignar: Option<&[String]>,
+) -> Result<Value, String> {
+    let nav = navegador.to_ascii_lowercase();
+    let Some((_, base)) = fuentes().into_iter().find(|(n, _)| *n == nav) else {
+        return Err(format!("navegador no encontrado: {navegador} (chrome, edge o brave)"));
+    };
+    let origen = base.join(dir);
+    if dir.contains("..") || dir.contains('/') || dir.contains('\\') || !origen.is_dir() {
+        return Err(format!("perfil de origen no válido: {dir}"));
+    }
+    // Si el perfil está abierto en el navegador, Windows bloquea la base de cookies: mejor avisar
+    // antes de tocar el destino que fallar a mitad de copia.
+    let cookies_origen = origen.join("Network").join("Cookies");
+    if cookies_origen.exists() {
+        if let Err(e) = std::fs::File::open(&cookies_origen) {
+            return Err(format!(
+                "no se pudo leer la sesión del perfil '{dir}' de {nav} (¿está abierto en el navegador?): {e}. Cierra esa ventana o elige otro perfil."
+            ));
+        }
+    }
+    let destino = if destino.trim().is_empty() { "default" } else { destino.trim() };
+    let cfg = app.cfg();
+    let dir_destino = cfg.profile_dir(destino);
+    let bajo_datos = dir_destino.starts_with(data_dir().join("profiles"));
+    if dir_destino.exists() && dir_destino.read_dir().map(|mut d| d.next().is_some()).unwrap_or(false) {
+        if !bajo_datos {
+            return Err(format!(
+                "el perfil de destino '{}' (carpeta configurada por el usuario) ya existe y no está vacío; vacíalo o usa otro nombre",
+                destino
+            ));
+        }
+        std::fs::remove_dir_all(&dir_destino).map_err(|e| format!("no se pudo limpiar el destino: {e}"))?;
+    }
+    std::fs::create_dir_all(&dir_destino).map_err(|e| e.to_string())?;
+    // 1) Local State: la clave de cifrado de cookies del navegador del usuario.
+    let local_state = base.join("Local State");
+    if local_state.is_file() {
+        std::fs::copy(&local_state, dir_destino.join("Local State")).map_err(|e| e.to_string())?;
+    }
+    // 2) Datos del perfil (sin cachés): sesiones, cookies, almacenamiento y preferencias.
+    let perfil_dest = dir_destino.join("Default");
+    std::fs::create_dir_all(&perfil_dest).map_err(|e| e.to_string())?;
+    let archivos = ["Preferences", "Secure Preferences", "Web Data", "Login Data", "History", "Bookmarks"];
+    for a in archivos {
+        let s = origen.join(a);
+        if s.is_file() {
+            let _ = std::fs::copy(&s, perfil_dest.join(a));
+        }
+    }
+    for d in ["Network", "Local Storage", "Session Storage", "Service Worker"] {
+        let s = origen.join(d);
+        if s.is_dir() {
+            copiar_dir(&s, &perfil_dest.join(d), 0)?;
+        }
+    }
+    // 3) Filtro de sesiones por sitios: solo se conservan las cookies de los dominios elegidos.
+    let cookies = perfil_dest.join("Network").join("Cookies");
+    let (conservadas, total) =
+        contar_y_filtrar_cookies(&cookies, sitios).map_err(|e| format!("cookies: {e}"))?;
+    // 4) Opcional: asignar el perfil importado a unos sitios.
+    if let Some(hosts) = asignar.filter(|a| !a.is_empty()) {
+        let mut nuevo = app.cfg();
+        for h in hosts {
+            let h = h.trim();
+            if !h.is_empty() {
+                nuevo.site_profiles.insert(h.to_string(), destino.to_string());
+            }
+        }
+        nuevo.save();
+        *app.cfg.write().unwrap() = nuevo;
+    }
+    let _ = Config::load();
+    Ok(json!({
+        "ok": true,
+        "navegador": nav,
+        "origen": dir,
+        "destino": destino,
+        "perfil": dir_destino.display().to_string(),
+        "cookies_conservadas": conservadas,
+        "cookies_totales": total
+    }))
+}

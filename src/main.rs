@@ -4,6 +4,7 @@ mod cloud;
 mod config;
 mod mcp;
 mod panel;
+mod sesiones;
 mod sites;
 mod web;
 

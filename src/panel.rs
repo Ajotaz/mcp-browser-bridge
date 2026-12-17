@@ -1,10 +1,11 @@
 use crate::browser;
 use crate::config::{data_dir, Config};
 use crate::App;
+use crate::sesiones;
 use axum::extract::State;
 use axum::http::{header, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::json;
 use std::collections::HashMap;
@@ -19,6 +20,11 @@ pub fn router(app: Arc<App>) -> Router {
         .route(
             "/api/config",
             get(api_get_config).post(api_post_config).options(cors_preflight),
+        )
+        .route("/api/sesiones", get(api_sesiones))
+        .route(
+            "/api/sesiones/importar",
+            post(api_sesiones_importar).options(cors_preflight),
         )
         .with_state(app)
 }
@@ -38,6 +44,35 @@ async fn cors_preflight() -> Response {
     h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, POST, OPTIONS".parse().unwrap());
     h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, "content-type".parse().unwrap());
     r
+}
+
+async fn api_sesiones() -> Response {
+    cors_json(StatusCode::OK, sesiones::listar())
+}
+
+async fn api_sesiones_importar(
+    State(app): State<Arc<App>>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let texto = |k: &str| body.get(k).and_then(|v| v.as_str()).map(|s| s.to_string());
+    let lista = |k: &str| -> Option<Vec<String>> {
+        body.get(k).and_then(|v| v.as_array()).map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+    };
+    let navegador = texto("navegador").unwrap_or_else(|| "chrome".into());
+    let Some(dir) = texto("dir") else {
+        return cors_json(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "falta 'dir'"}));
+    };
+    let destino = texto("destino").unwrap_or_else(|| "default".into());
+    let sitios = lista("sitios");
+    let asignar = lista("asignar");
+    match sesiones::importar(app.as_ref(), &navegador, &dir, &destino, sitios.as_deref(), asignar.as_deref()) {
+        Ok(v) => cors_json(StatusCode::OK, v),
+        Err(e) => cors_json(StatusCode::BAD_REQUEST, json!({"ok": false, "error": e})),
+    }
 }
 
 async fn api_get_config() -> Response {

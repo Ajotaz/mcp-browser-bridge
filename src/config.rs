@@ -107,6 +107,16 @@ impl Config {
         }
     }
 
+    pub fn save(&self) {
+        let p = Self::path();
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(s) = serde_json::to_string_pretty(self) {
+            let _ = std::fs::write(p, s + "\n");
+        }
+    }
+
     pub fn known_profiles(&self) -> Vec<String> {
         let mut set = std::collections::BTreeSet::new();
         set.insert(self.default_profile.clone());

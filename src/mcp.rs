@@ -1,6 +1,7 @@
 use crate::ai;
 use crate::browser;
 use crate::cloud;
+use crate::sesiones;
 use crate::sites;
 use crate::config::{data_dir, host_of, Config};
 use crate::App;
@@ -193,6 +194,26 @@ fn tool_defs() -> Value {
                 vec!["provider", "prompt"]
             )
         }
+        ,
+        {
+            "name": "sesiones_listar",
+            "description": "Lista las sesiones/perfiles existentes de los navegadores del usuario (Chrome, Edge, Brave): nombre, correo y carpeta.",
+            "inputSchema": args(json!({}), vec![])
+        },
+        {
+            "name": "sesiones_importar",
+            "description": "Importa una sesion existente del usuario (perfil de su navegador) al perfil de la app, con sus cookies y almacenamiento; opcionalmente filtra por sitios y asigna el perfil a esos sitios.",
+            "inputSchema": args(
+                json!({
+                    "navegador": {"type": "string", "enum": ["chrome", "edge", "brave"]},
+                    "dir": {"type": "string", "description": "Carpeta del perfil de origen (p. ej. Profile 2 o Default)"},
+                    "destino": {"type": "string", "description": "Nombre del perfil de la app (por defecto default)"},
+                    "sitios": {"type": "array", "items": {"type": "string"}, "description": "Dominios cuyas cookies conservar (p. ej. google.com, claude.ai)"},
+                    "asignar": {"type": "array", "items": {"type": "string"}, "description": "Hosts que quedan asignados a este perfil en site_profiles"}
+                }),
+                vec!["dir"]
+            )
+        }
     ])
 }
 
@@ -224,6 +245,9 @@ async fn call_tool(app: &App, params: &Value) -> Result<Value, (i64, String)> {
         "compare" => tool_compare(app, a).await,
         "ai_ask" => tool_ai_ask(app, a).await,
         "api_ask" => tool_api_ask(a).await,
+        "sesiones_listar" => Ok(sesiones::listar()),
+        "sesiones_importar" => tool_sesiones_importar(app, a),
+
         _ => return Err((-32602, format!("herramienta desconocida: {name}"))),
     };
     Ok(match result {
@@ -344,6 +368,22 @@ async fn tool_api_ask(a: &Value) -> Result<Value, String> {
     let model = str_arg(a, "model");
     let max_tokens = a.get("max_tokens").and_then(|v| v.as_u64()).unwrap_or(1024);
     cloud::ask(&provider, &prompt, model.as_deref(), max_tokens).await
+}
+
+fn tool_sesiones_importar(app: &App, a: &Value) -> Result<Value, String> {
+    let navegador = str_arg(a, "navegador").unwrap_or_else(|| "chrome".into());
+    let dir = str_arg(a, "dir").ok_or("falta 'dir' (p. ej. Profile 2)")?;
+    let destino = str_arg(a, "destino").unwrap_or_else(|| "default".into());
+    let lista = |k: &str| -> Option<Vec<String>> {
+        a.get(k).and_then(|v| v.as_array()).map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+    };
+    let sitios = lista("sitios");
+    let asignar = lista("asignar");
+    sesiones::importar(app, &navegador, &dir, &destino, sitios.as_deref(), asignar.as_deref())
 }
 
 async fn tool_site_search(app: &App, a: &Value) -> Result<Value, String> {

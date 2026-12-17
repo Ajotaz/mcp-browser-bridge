@@ -79,6 +79,8 @@ en Windows; se puede cambiar con la variable `MBB_DATA_DIR`):
 | `site_search` | Busca en `ebay`, `amazon`, `aliexpress` o `mercadolibre` (o en una URL) con tu perfil y extrae listados: título, precio, moneda y URL (JSON-LD, meta tags o selectores CSS); guarda `out/search/...` |
 | `compare` | Abre varias URLs de producto y arma una comparativa guardada en `out/compare/...` (`result.json` y `result.md`) |
 | `ai_ask` | Pregunta a un chat web (`gemini`, `claude` o `duckai`) en tu navegador, espera la respuesta y la guarda en `out/` |
+| `sesiones_listar` | Lista las sesiones existentes de Chrome/Edge/Brave del usuario (perfil, nombre, correo) |
+| `sesiones_importar` | Importa una sesión existente (perfil de tu navegador) al perfil de la app con sus cookies/almacenamiento; filtro opcional por sitios y asignación a sitios |
 | `api_ask` | Pregunta por la **API oficial** (plan de pago / nube): `provider` `gemini` o `anthropic`; clave en `GEMINI_API_KEY` o `ANTHROPIC_API_KEY`; guarda en `out/api/` |
 
 ## Versión web
@@ -115,3 +117,16 @@ Además de los chats web con tus cuentas, `api_ask` usa las API oficiales:
 
 Parámetros: `provider`, `prompt`, `model` (opcional) y `max_tokens` (solo Anthropic, 1024 por defecto).
 Cada respuesta se guarda en `out/api/<proveedor>/<id>/`.
+
+## Sesiones existentes (importar tus cuentas)
+
+La app puede usar las sesiones que ya tienes iniciadas en tu Chrome, Edge o Brave: `sesiones_listar`
+muestra los perfiles (nombre y correo) y `sesiones_importar` copia al perfil de la app el que elijas
+(`navegador`, `dir`, `destino`), con sus cookies y almacenamiento. Parámetros opcionales:
+
+- `sitios`: dominios cuyas cookies se conservan (p. ej. `["google.com", "claude.ai"]`); el resto se borran de la copia.
+- `asignar`: hosts que quedan asignados a ese perfil en `site_profiles` (p. ej. `["gemini.google.com", "claude.ai"]`).
+
+El mismo flujo está en el panel local (tarjeta «Sesiones existentes de tu navegador»). El perfil de
+origen no se toca; tus sesiones se quedan en tu equipo. Si el perfil de origen estaba abierto, cierra
+y reabre el navegador lanzado por la app para que lea los datos importados.

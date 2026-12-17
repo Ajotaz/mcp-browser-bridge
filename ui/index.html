@@ -30,6 +30,18 @@
     <a class="btn" href="http://127.0.0.1:8791/" target="_blank" rel="noopener">Abrir panel en el navegador</a>
   </div>
   <div class="card">
+    <strong>Sesiones existentes de tu navegador</strong>
+    <p style="color:#aab2c5;font-size:13px">Elige un perfil ya iniciado (Chrome, Edge o Brave) para importar su sesión al perfil de la app; puedes filtrar los dominios cuyas cookies conservar y asignar el perfil a unos sitios.</p>
+    <select id="sesionSel" style="padding:8px;border-radius:9px;background:#0c0e13;color:#cfe1ff;border:1px solid #1f2430;max-width:100%"></select>
+    <p>
+      <input id="sesionDest" placeholder="perfil en la app (default)" style="padding:8px;border-radius:9px;border:1px solid #1f2430;background:#0c0e13;color:#cfe1ff">
+      <input id="sesionSitios" placeholder="sitios a conservar: google.com, claude.ai" style="padding:8px;border-radius:9px;border:1px solid #1f2430;background:#0c0e13;color:#cfe1ff;width:280px">
+      <input id="sesionAsignar" placeholder="asignar a: gemini.google.com, claude.ai" style="padding:8px;border-radius:9px;border:1px solid #1f2430;background:#0c0e13;color:#cfe1ff;width:280px">
+    </p>
+    <button id="importar" type="button">Importar sesión</button>
+    <span id="sesionMsg" style="margin-left:10px;font-size:13px"></span>
+  </div>
+  <div class="card">
     <strong>Configuración (config.json)</strong>
     <p style="color:#aab2c5;font-size:13px">Navegador, perfil por defecto, perfiles/cuentas y perfil por sitio. Se guarda en <code>config.json</code>; los cambios se aplican al guardar.</p>
     <textarea id="cfg" spellcheck="false" style="width:100%;box-sizing:border-box;height:190px;background:#0c0e13;color:#cfe1ff;border:1px solid #1f2430;border-radius:10px;padding:10px;font-family:Consolas,monospace;font-size:12px"></textarea>
@@ -73,6 +85,32 @@ document.getElementById('guardar').addEventListener('click', function () {
       else { msg.textContent = 'Error: ' + (j.error || 'no se pudo guardar'); }
     })
     .catch(function (e) { msg.textContent = 'Error de red: ' + e; });
+});
+fetch('http://127.0.0.1:8791/api/sesiones')
+  .then(function (r) { return r.json(); })
+  .then(function (j) {
+    var sel = document.getElementById('sesionSel');
+    (j.sesiones || []).forEach(function (s) {
+      var o = document.createElement('option');
+      o.value = s.navegador + '|' + s.dir;
+      o.textContent = s.navegador + ' · ' + s.dir + ' · ' + s.nombre + (s.correo ? ' · ' + s.correo : '') + (s.tiene_cookies ? '' : ' (sin cookies)');
+      sel.appendChild(o);
+    });
+  })
+  .catch(function (e) { document.getElementById('sesionMsg').textContent = 'No se pudieron listar sesiones: ' + e; });
+document.getElementById('importar').addEventListener('click', function () {
+  var msg = document.getElementById('sesionMsg');
+  var v = document.getElementById('sesionSel').value || 'chrome|Default';
+  var partes = v.split('|');
+  var sitios = document.getElementById('sesionSitios').value.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+  var asignar = document.getElementById('sesionAsignar').value.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+  msg.textContent = 'Importando…';
+  fetch('http://127.0.0.1:8791/api/sesiones/importar', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ navegador: partes[0], dir: partes[1], destino: document.getElementById('sesionDest').value || 'default', sitios: sitios, asignar: asignar })
+  }).then(function (r) { return r.json(); }).then(function (j) {
+    msg.textContent = j.ok ? ('Importada: ' + j.cookies_conservadas + '/' + j.cookies_totales + ' cookies en el perfil ' + j.destino + '. Cierra y reabre el navegador del perfil si estaba abierto.') : ('Error: ' + (j.error || 'no se pudo importar'));
+  }).catch(function (e) { msg.textContent = 'Error de red: ' + e; });
 });
 </script>
 </body>
