@@ -167,6 +167,7 @@ pub fn nuevo_app() -> App {
         cfg: std::sync::RwLock::new(Config::load()),
         launcher: Mutex::new(HashMap::new()),
         active: Mutex::new(None),
+        real: Mutex::new(HashMap::new()),
     }
 }
 

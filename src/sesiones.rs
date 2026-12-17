@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 /// Bases de datos de usuario de los navegadores Chromium instalados.
-fn fuentes() -> Vec<(String, PathBuf)> {
+pub(crate) fn fuentes() -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
     if cfg!(windows) {
         if let Some(base) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
@@ -301,5 +301,64 @@ pub fn importar(
         "perfil": dir_destino.display().to_string(),
         "cookies_conservadas": conservadas,
         "cookies_totales": total
+    }))
+}
+
+/// Activa la depuración remota oficial de Chrome (pref `devtools.remote_debugging.user-enabled`)
+/// y lanza el navegador si no está abierto, para poder usar la sesión real del usuario.
+pub async fn activar_depuracion(navegador: &str) -> Result<Value, String> {
+    let nav = navegador.to_ascii_lowercase();
+    let Some((_, base)) = fuentes().into_iter().find(|(n, _)| *n == nav) else {
+        return Err(format!("navegador no encontrado: {navegador} (chrome, edge o brave)"));
+    };
+    let ls = base.join("Local State");
+    if ls.exists() {
+        let texto = std::fs::read_to_string(&ls).map_err(|e| format!("Local State: {e}"))?;
+        let mut estado: Value = serde_json::from_str(&texto).map_err(|e| format!("Local State: {e}"))?;
+        let ya = estado
+            .pointer("/devtools/remote_debugging/user-enabled")
+            .and_then(|v| v.as_bool());
+        if ya == Some(false) {
+            return Err("la depuración remota está desactivada a propósito: actívala en chrome://inspect/#remote-debugging".into());
+        }
+        if ya != Some(true) {
+            if let Some(obj) = estado.as_object_mut() {
+                let dev = obj.entry("devtools").or_insert_with(|| json!({}));
+                if let Some(d) = dev.as_object_mut() {
+                    let rd = d.entry("remote_debugging").or_insert_with(|| json!({}));
+                    if let Some(r) = rd.as_object_mut() {
+                        r.insert("user-enabled".into(), json!(true));
+                    }
+                }
+            }
+            let bak = base.join("Local State.mgbak");
+            if !bak.exists() {
+                let _ = std::fs::copy(&ls, &bak);
+            }
+            std::fs::write(&ls, serde_json::to_string(&estado).unwrap_or_default())
+                .map_err(|e| format!("no se pudo escribir Local State: {e}"))?;
+        }
+    }
+    let act = base.join("DevToolsActivePort");
+    let mut lanzado = false;
+    if !act.exists() {
+        if let Some(exe) = crate::browser::exe_de(&nav) {
+            let _ = std::process::Command::new(exe).spawn();
+            lanzado = true;
+            for _ in 0..40 {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                if act.exists() {
+                    break;
+                }
+            }
+        }
+    }
+    let ws = crate::browser::detectar_real().await.map(|(_, w)| w);
+    Ok(json!({
+        "ok": ws.is_some(),
+        "navegador": nav,
+        "lanzado": lanzado,
+        "endpoint": ws,
+        "nota": if ws.is_some() { "Chrome real listo con depuración remota; la app usará su sesión." } else { "Chrome debe estar abierto; si no aparece el endpoint, abre chrome://inspect/#remote-debugging y marca «Allow remote debugging for this browser instance»." }
     }))
 }

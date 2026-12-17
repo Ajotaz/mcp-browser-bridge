@@ -17,6 +17,7 @@ pub struct App {
     pub cfg: std::sync::RwLock<config::Config>,
     pub launcher: Mutex<HashMap<String, u16>>,
     pub active: Mutex<Option<(String, u16)>>,
+    pub real: Mutex<HashMap<String, (String, String)>>,
 }
 
 impl App {

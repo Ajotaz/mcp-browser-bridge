@@ -199,8 +199,245 @@ async fn puerto_guardado_vivo(profile: &str) -> Option<u16> {
     }
 }
 
+pub fn exe_de(nav: &str) -> Option<std::path::PathBuf> {
+    find_exe(nav)
+}
+
+/// Transporte CDP: pestaña de un perfil propio de la app, o pestaña del Chrome real del usuario.
+#[derive(Clone)]
+pub struct RealTab {
+    pub ws_url: String,
+    pub target: String,
+}
+
+#[derive(Clone)]
+pub struct Cdp {
+    pub port: u16,
+    pub real: Option<RealTab>,
+}
+
+async fn ws_cdp(ws_url: &str, target: Option<&str>, method: &str, params: Value) -> Result<Value, String> {
+    let fut = async {
+        let (mut ws, _) = tokio_tungstenite::connect_async(ws_url)
+            .await
+            .map_err(|e| format!("CDP connect: {e}"))?;
+        let mut session: Option<String> = None;
+        let mut id_siguiente: u64 = 1;
+        if let Some(target_id) = target {
+            let msg = json!({"id": 1, "method": "Target.attachToTarget", "params": {"targetId": target_id, "flatten": true}});
+            ws.send(Message::Text(msg.to_string().into()))
+                .await
+                .map_err(|e| format!("CDP send: {e}"))?;
+            loop {
+                let Some(item) = ws.next().await else {
+                    return Err("CDP cerrado".into());
+                };
+                let m = item.map_err(|e| format!("CDP recv: {e}"))?;
+                if let Message::Text(t) = m {
+                    if let Ok(v) = serde_json::from_str::<Value>(t.as_str()) {
+                        if v.get("id").and_then(|x| x.as_u64()) == Some(1) {
+                            if let Some(err) = v.get("error") {
+                                return Err(format!("CDP attach: {err}"));
+                            }
+                            session = v
+                                .pointer("/result/sessionId")
+                                .and_then(|s| s.as_str())
+                                .map(|s| s.to_string());
+                            break;
+                        }
+                    }
+                }
+            }
+            id_siguiente = 2;
+        }
+        let mut msg = json!({"id": id_siguiente, "method": method, "params": params});
+        if let Some(s) = &session {
+            msg["sessionId"] = json!(s);
+        }
+        ws.send(Message::Text(msg.to_string().into()))
+            .await
+            .map_err(|e| format!("CDP send: {e}"))?;
+        let mut n = 0;
+        loop {
+            n += 1;
+            if n > 800 {
+                return Err("CDP sin respuesta".into());
+            }
+            let Some(item) = ws.next().await else {
+                return Err("CDP cerrado".into());
+            };
+            let m = item.map_err(|e| format!("CDP recv: {e}"))?;
+            if let Message::Text(t) = m {
+                if let Ok(v) = serde_json::from_str::<Value>(t.as_str()) {
+                    if v.get("id").and_then(|x| x.as_u64()) == Some(id_siguiente) {
+                        if let Some(err) = v.get("error") {
+                            return Err(format!("CDP: {err}"));
+                        }
+                        return Ok(v.get("result").cloned().unwrap_or(Value::Null));
+                    }
+                }
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), fut)
+        .await
+        .map_err(|_| "timeout CDP".to_string())?
+}
+
+type RealWs = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// Conexión persistente al Chrome real (una sola: el servidor en modo aprobación rechaza
+/// conexiones nuevas con 403 si se abren y cierran continuamente).
+static REAL_WS: tokio::sync::Mutex<Option<(String, RealWs, std::collections::HashMap<String, String>)>> =
+    tokio::sync::Mutex::const_new(None);
+
+async fn ws_real(ws_url: &str, target: Option<&str>, method: &str, params: Value) -> Result<Value, String> {
+    let mut guard = REAL_WS.lock().await;
+    let recomponer = guard.as_ref().map(|(u, _, _)| u != ws_url).unwrap_or(true);
+    if recomponer {
+        *guard = None;
+        let (ws, _) = tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::connect_async(ws_url))
+            .await
+            .map_err(|_| "timeout CDP connect".to_string())?
+            .map_err(|e| format!("CDP connect: {e}"))?;
+        *guard = Some((ws_url.to_string(), ws, std::collections::HashMap::new()));
+    }
+    let (_, ws, sesiones) = guard.as_mut().unwrap();
+    let mut id: u64 = 1;
+    let mut session: Option<String> = None;
+    if let Some(tgt) = target {
+        if let Some(s) = sesiones.get(tgt) {
+            session = Some(s.clone());
+        } else {
+            let msg = json!({"id": id, "method": "Target.attachToTarget", "params": {"targetId": tgt, "flatten": true}});
+            ws.send(Message::Text(msg.to_string().into()))
+                .await
+                .map_err(|e| format!("CDP send: {e}"))?;
+            loop {
+                let Some(item) = tokio::time::timeout(Duration::from_secs(20), ws.next())
+                    .await
+                    .map_err(|_| "timeout CDP".to_string())?
+                else {
+                    return Err("CDP cerrado".into());
+                };
+                let m = item.map_err(|e| format!("CDP recv: {e}"))?;
+                if let Message::Text(txt) = m {
+                    if let Ok(v) = serde_json::from_str::<Value>(txt.as_str()) {
+                        if v.get("id").and_then(|x| x.as_u64()) == Some(id) {
+                            if let Some(err) = v.get("error") {
+                                return Err(format!("CDP attach: {err}"));
+                            }
+                            let Some(s) = v.pointer("/result/sessionId").and_then(|x| x.as_str()) else {
+                                return Err("sin sessionId".into());
+                            };
+                            sesiones.insert(tgt.to_string(), s.to_string());
+                            session = Some(s.to_string());
+                            break;
+                        }
+                    }
+                }
+            }
+            id += 1;
+        }
+    }
+    let mut msg = json!({"id": id, "method": method, "params": params});
+    if let Some(s) = &session {
+        msg["sessionId"] = json!(s);
+    }
+    ws.send(Message::Text(msg.to_string().into()))
+        .await
+        .map_err(|e| format!("CDP send: {e}"))?;
+    let mut n = 0;
+    loop {
+        n += 1;
+        if n > 2000 {
+            return Err("CDP sin respuesta".into());
+        }
+        let Some(item) = tokio::time::timeout(Duration::from_secs(20), ws.next())
+            .await
+            .map_err(|_| "timeout CDP".to_string())?
+        else {
+            return Err("CDP cerrado".into());
+        };
+        let m = item.map_err(|e| format!("CDP recv: {e}"))?;
+        if let Message::Text(txt) = m {
+            if let Ok(v) = serde_json::from_str::<Value>(txt.as_str()) {
+                if v.get("id").and_then(|x| x.as_u64()) == Some(id) {
+                    if let Some(err) = v.get("error") {
+                        return Err(format!("CDP: {err}"));
+                    }
+                    return Ok(v.get("result").cloned().unwrap_or(Value::Null));
+                }
+            }
+        }
+    }
+}
+
+/// Busca un navegador en marcha con la depuración remota oficial (DevToolsActivePort).
+/// Devuelve (navegador, ws_url del navegador).
+pub async fn detectar_real() -> Option<(String, String)> {
+    for (nav, base) in crate::sesiones::fuentes() {
+        let act = base.join("DevToolsActivePort");
+        let Ok(txt) = std::fs::read_to_string(&act) else {
+            continue;
+        };
+        let mut lineas = txt.lines();
+        let Some(port) = lineas.next() else {
+            continue;
+        };
+        let ruta = lineas.next().unwrap_or("").trim();
+        let puerto = port.trim();
+        if puerto.is_empty() {
+            continue;
+        }
+        let ws = if ruta.is_empty() {
+            format!("ws://127.0.0.1:{puerto}/devtools/browser")
+        } else {
+            format!("ws://127.0.0.1:{puerto}{ruta}")
+        };
+        if ws_real(&ws, None, "Browser.getVersion", json!({})).await.is_ok() {
+            return Some((nav, ws));
+        }
+    }
+    None
+}
+
+async fn target_vivo(ws: &str, target: &str) -> bool {
+    match ws_real(ws, None, "Target.getTargets", json!({})).await {
+        Ok(v) => v
+            .get("targetInfos")
+            .and_then(|a| a.as_array())
+            .map(|a| a.iter().any(|t| t.get("targetId").and_then(|x| x.as_str()) == Some(target)))
+            .unwrap_or(false),
+        Err(_) => false,
+    }
+}
+
+async fn ensure_real(app: &App, profile: &str) -> Result<Cdp, String> {
+    let Some((_nav, ws)) = detectar_real().await else {
+        return Err("no hay un Chrome/Edge/Brave en marcha con depuración remota: activa el modo `chrome_real` (herramienta chrome_real) o abre Chrome con chrome://inspect/#remote-debugging".into());
+    };
+    let guardado = app.real.lock().await.get(profile).cloned();
+    if let Some((ws_old, target)) = guardado {
+        if ws_old == ws && target_vivo(&ws, &target).await {
+            return Ok(Cdp { port: 0, real: Some(RealTab { ws_url: ws, target }) });
+        }
+    }
+    let r = ws_real(&ws, None, "Target.createTarget", json!({"url": "about:blank"})).await?;
+    let target = r
+        .get("targetId")
+        .and_then(|x| x.as_str())
+        .ok_or("el navegador no devolvió targetId")?
+        .to_string();
+    app.real
+        .lock()
+        .await
+        .insert(profile.to_string(), (ws.clone(), target.clone()));
+    Ok(Cdp { port: 0, real: Some(RealTab { ws_url: ws, target }) })
+}
+
 /// Arranca el navegador con el perfil indicado (si no está ya abierto con depuración).
-pub async fn ensure_browser(app: &App, profile: &str) -> Result<u16, String> {
+async fn ensure_browser_puerto(app: &App, profile: &str) -> Result<u16, String> {
     {
         let guard = app.launcher.lock().await;
         if let Some(port) = guard.get(profile).copied() {
@@ -257,14 +494,31 @@ pub async fn ensure_browser(app: &App, profile: &str) -> Result<u16, String> {
     ))
 }
 
-/// Devuelve el puerto activo (perfil indicado, o el último usado, o el perfil por defecto).
-pub async fn active_port(app: &App, profile: Option<&str>) -> Result<u16, String> {
+/// Devuelve el transporte CDP activo: Chrome real (si `chrome_real`) o un perfil propio de la app.
+pub async fn ensure_browser(app: &App, profile: &str) -> Result<Cdp, String> {
+    if app.cfg().chrome_real {
+        return ensure_real(app, profile).await;
+    }
+    Ok(Cdp {
+        port: ensure_browser_puerto(app, profile).await?,
+        real: None,
+    })
+}
+
+/// Devuelve la sesión CDP activa (perfil indicado, o el último usado, o el perfil por defecto).
+pub async fn active_cdp(app: &App, profile: Option<&str>) -> Result<Cdp, String> {
+    if app.cfg().chrome_real {
+        let p = profile
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| app.cfg().default_profile);
+        return ensure_real(app, &p).await;
+    }
     if let Some(p) = profile {
         return ensure_browser(app, p).await;
     }
     if let Some((_, port)) = app.active.lock().await.clone() {
         if port_alive(port).await {
-            return Ok(port);
+            return Ok(Cdp { port, real: None });
         }
     }
     let perfil = app.cfg().default_profile.clone();
@@ -288,45 +542,23 @@ async fn page_ws(port: u16) -> Result<String, String> {
 }
 
 async fn cdp_send(ws_url: &str, method: &str, params: Value) -> Result<Value, String> {
-    let fut = async {
-        let (mut ws, _) = tokio_tungstenite::connect_async(ws_url)
-            .await
-            .map_err(|e| format!("CDP connect: {e}"))?;
-        let msg = json!({"id": 1, "method": method, "params": params});
-        ws.send(Message::Text(msg.to_string().into()))
-            .await
-            .map_err(|e| format!("CDP send: {e}"))?;
-        let mut n = 0;
-        loop {
-            n += 1;
-            if n > 500 {
-                return Err("CDP sin respuesta".into());
-            }
-            let Some(item) = ws.next().await else {
-                return Err("CDP cerrado".into());
-            };
-            let m = item.map_err(|e| format!("CDP recv: {e}"))?;
-            if let Message::Text(t) = m {
-                if let Ok(v) = serde_json::from_str::<Value>(t.as_str()) {
-                    if v.get("id").and_then(|x| x.as_u64()) == Some(1) {
-                        if let Some(err) = v.get("error") {
-                            return Err(format!("CDP: {err}"));
-                        }
-                        return Ok(v.get("result").cloned().unwrap_or(Value::Null));
-                    }
-                }
-            }
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(30), fut)
-        .await
-        .map_err(|_| "timeout CDP".to_string())?
+    ws_cdp(ws_url, None, method, params).await
 }
 
-async fn eval(port: u16, expression: &str) -> Result<Value, String> {
-    let ws = page_ws(port).await?;
-    let res = cdp_send(
-        &ws,
+/// Envía un comando CDP por el transporte de la sesión (pestaña propia o Chrome real).
+async fn envio_cdp(cdp: &Cdp, method: &str, params: Value) -> Result<Value, String> {
+    match &cdp.real {
+        None => {
+            let ws = page_ws(cdp.port).await?;
+            cdp_send(&ws, method, params).await
+        }
+        Some(r) => ws_real(&r.ws_url, Some(&r.target), method, params).await,
+    }
+}
+
+async fn eval(cdp: &Cdp, expression: &str) -> Result<Value, String> {
+    let res = envio_cdp(
+        cdp,
         "Runtime.evaluate",
         json!({"expression": expression, "returnByValue": true, "awaitPromise": true}),
     )
@@ -348,22 +580,21 @@ async fn eval(port: u16, expression: &str) -> Result<Value, String> {
 }
 
 /// Evalúa una expresión JS en la página activa y devuelve su valor.
-pub async fn eval_value(port: u16, expression: &str) -> Result<Value, String> {
-    eval(port, expression).await
+pub async fn eval_value(cdp: &Cdp, expression: &str) -> Result<Value, String> {
+    eval(cdp, expression).await
 }
 
 fn js_string(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string())
 }
 
-/// Navega la pestaña activa a la URL y espera a que el documento esté listo.
-pub async fn navigate(port: u16, url: &str) -> Result<(), String> {
-    let ws = page_ws(port).await?;
-    let _ = cdp_send(&ws, "Page.enable", json!({})).await;
-    cdp_send(&ws, "Page.navigate", json!({"url": url})).await?;
+/// Navega la página activa a la URL y espera a que el documento esté listo.
+pub async fn navigate(cdp: &Cdp, url: &str) -> Result<(), String> {
+    let _ = envio_cdp(cdp, "Page.enable", json!({})).await;
+    envio_cdp(cdp, "Page.navigate", json!({"url": url})).await?;
     for _ in 0..60 {
         tokio::time::sleep(Duration::from_millis(250)).await;
-        let estado = eval(port, "document.readyState").await.unwrap_or(Value::Null);
+        let estado = eval(cdp, "document.readyState").await.unwrap_or(Value::Null);
         if estado.as_str() == Some("complete") {
             return Ok(());
         }
@@ -372,46 +603,44 @@ pub async fn navigate(port: u16, url: &str) -> Result<(), String> {
 }
 
 /// Lee URL, título y texto visible de la página activa.
-pub async fn read_page(port: u16, max_chars: usize) -> Result<Value, String> {
+pub async fn read_page(cdp: &Cdp, max_chars: usize) -> Result<Value, String> {
     let expr = format!(
         "(function(){{var t=document.body?document.body.innerText:'';var m={};return JSON.stringify({{url:location.href,title:document.title,text:t.slice(0,m),truncated:t.length>m}});}})()",
         max_chars
     );
-    let raw = eval(port, &expr).await?;
+    let raw = eval(cdp, &expr).await?;
     let s = raw.as_str().unwrap_or("{}");
     serde_json::from_str(s).map_err(|e| format!("respuesta de página inválida: {e}"))
 }
 
-pub async fn click(port: u16, selector: &str) -> Result<Value, String> {
+pub async fn click(cdp: &Cdp, selector: &str) -> Result<Value, String> {
     let sel = js_string(selector);
     let expr = format!(
         "(function(){{var el=document.querySelector({sel});if(!el)return JSON.stringify({{ok:false,error:'selector no encontrado'}});el.scrollIntoView({{block:'center'}});el.click();return JSON.stringify({{ok:true,tag:el.tagName}});}})()"
     );
-    let raw = eval(port, &expr).await?;
+    let raw = eval(cdp, &expr).await?;
     serde_json::from_str(raw.as_str().unwrap_or("{}")).map_err(|e| e.to_string())
 }
 
-pub async fn type_text(port: u16, selector: &str, text: &str, clear: bool) -> Result<Value, String> {
+pub async fn type_text(cdp: &Cdp, selector: &str, text: &str, clear: bool) -> Result<Value, String> {
     let sel = js_string(selector);
     let expr = format!(
         "(function(){{var el=document.querySelector({sel});if(!el)return JSON.stringify({{ok:false,error:'selector no encontrado'}});el.scrollIntoView({{block:'center'}});el.focus();if({clear}){{if('value' in el){{var proto=el instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;var setter=Object.getOwnPropertyDescriptor(proto,'value');if(setter&&setter.set){{setter.set.call(el,'');}}else{{el.value='';}}el.dispatchEvent(new Event('input',{{bubbles:true}}));}}else{{el.textContent='';}}}}return JSON.stringify({{ok:true}});}})()",
         clear = if clear { "true" } else { "false" }
     );
-    let raw = eval(port, &expr).await?;
+    let raw = eval(cdp, &expr).await?;
     let preparado: Value = serde_json::from_str(raw.as_str().unwrap_or("{}")).map_err(|e| e.to_string())?;
     if preparado.get("ok").and_then(|v| v.as_bool()) != Some(true) {
         return Ok(preparado);
     }
-    let ws = page_ws(port).await?;
-    cdp_send(&ws, "Input.insertText", json!({"text": text})).await?;
+    envio_cdp(cdp, "Input.insertText", json!({"text": text})).await?;
     Ok(json!({"ok": true, "inserted": text.chars().count()}))
 }
 
 /// Captura la página en PNG y devuelve la ruta guardada.
-pub async fn screenshot(port: u16) -> Result<PathBuf, String> {
+pub async fn screenshot(cdp: &Cdp) -> Result<PathBuf, String> {
     use base64::Engine as _;
-    let ws = page_ws(port).await?;
-    let res = cdp_send(&ws, "Page.captureScreenshot", json!({"format": "png"})).await?;
+    let res = envio_cdp(cdp, "Page.captureScreenshot", json!({"format": "png"})).await?;
     let b64 = res
         .get("data")
         .and_then(|v| v.as_str())

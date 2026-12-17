@@ -196,6 +196,11 @@ fn tool_defs() -> Value {
         }
         ,
         {
+            "name": "chrome_real",
+            "description": "Usar el Chrome real del usuario (sesiones existentes) mediante la depuración remota oficial: activa el ajuste y, si hace falta, el pref de Chrome y lo abre. Con activar=false vuelve a los perfiles propios.",
+            "inputSchema": args(json!({"activar": {"type": "boolean"}, "navegador": {"type": "string", "enum": ["chrome", "edge", "brave"]}}), vec![])
+        },
+        {
             "name": "sesiones_listar",
             "description": "Lista las sesiones/perfiles existentes de los navegadores del usuario (Chrome, Edge, Brave): nombre, correo y carpeta.",
             "inputSchema": args(json!({}), vec![])
@@ -247,6 +252,7 @@ async fn call_tool(app: &App, params: &Value) -> Result<Value, (i64, String)> {
         "ai_ask" => tool_ai_ask(app, a).await,
         "api_ask" => tool_api_ask(a).await,
         "sesiones_listar" => Ok(sesiones::listar()),
+        "chrome_real" => tool_chrome_real(app, a).await,
         "sesiones_importar" => tool_sesiones_importar(app, a),
 
         _ => return Err((-32602, format!("herramienta desconocida: {name}"))),
@@ -306,46 +312,46 @@ async fn tool_open(app: &App, a: &Value) -> Result<Value, String> {
             .map(|h| app.cfg().profile_for_host(&h))
             .unwrap_or_else(|| app.cfg().default_profile.clone())
     });
-    let port = browser::ensure_browser(app, &profile).await?;
-    browser::navigate(port, &url).await?;
+    let cdp = browser::ensure_browser(app, &profile).await?;
+    browser::navigate(&cdp, &url).await?;
     let max = a.get("max_chars").and_then(|v| v.as_u64()).map(|n| n as usize).unwrap_or(app.cfg().max_chars);
-    let mut page = browser::read_page(port, max).await?;
+    let mut page = browser::read_page(&cdp, max).await?;
     if let Value::Object(ref mut m) = page {
         m.insert("ok".into(), json!(true));
         m.insert("profile".into(), json!(profile));
-        m.insert("port".into(), json!(port));
+        m.insert("real".into(), json!(cdp.real.is_some()));
     }
     Ok(page)
 }
 
 async fn tool_read(app: &App, a: &Value) -> Result<Value, String> {
-    let port = browser::active_port(app, str_arg(a, "profile").as_deref()).await?;
+    let cdp = browser::active_cdp(app, str_arg(a, "profile").as_deref()).await?;
     let max = a.get("max_chars").and_then(|v| v.as_u64()).map(|n| n as usize).unwrap_or(app.cfg().max_chars);
-    let mut page = browser::read_page(port, max).await?;
+    let mut page = browser::read_page(&cdp, max).await?;
     if let Value::Object(ref mut m) = page {
         m.insert("ok".into(), json!(true));
-        m.insert("port".into(), json!(port));
+        m.insert("real".into(), json!(cdp.real.is_some()));
     }
     Ok(page)
 }
 
 async fn tool_click(app: &App, a: &Value) -> Result<Value, String> {
     let selector = str_arg(a, "selector").ok_or("falta 'selector'")?;
-    let port = browser::active_port(app, str_arg(a, "profile").as_deref()).await?;
-    browser::click(port, &selector).await
+    let cdp = browser::active_cdp(app, str_arg(a, "profile").as_deref()).await?;
+    browser::click(&cdp, &selector).await
 }
 
 async fn tool_type(app: &App, a: &Value) -> Result<Value, String> {
     let selector = str_arg(a, "selector").ok_or("falta 'selector'")?;
     let text = str_arg(a, "text").ok_or("falta 'text'")?;
     let clear = a.get("clear").and_then(|v| v.as_bool()).unwrap_or(false);
-    let port = browser::active_port(app, str_arg(a, "profile").as_deref()).await?;
-    browser::type_text(port, &selector, &text, clear).await
+    let cdp = browser::active_cdp(app, str_arg(a, "profile").as_deref()).await?;
+    browser::type_text(&cdp, &selector, &text, clear).await
 }
 
 async fn tool_screenshot(app: &App, a: &Value) -> Result<Value, String> {
-    let port = browser::active_port(app, str_arg(a, "profile").as_deref()).await?;
-    let path = browser::screenshot(port).await?;
+    let cdp = browser::active_cdp(app, str_arg(a, "profile").as_deref()).await?;
+    let path = browser::screenshot(&cdp).await?;
     Ok(json!({"ok": true, "path": path.display().to_string()}))
 }
 
@@ -358,8 +364,8 @@ async fn tool_ai_ask(app: &App, a: &Value) -> Result<Value, String> {
 
 async fn tool_eval(app: &App, a: &Value) -> Result<Value, String> {
     let script = str_arg(a, "script").ok_or("falta 'script'")?;
-    let port = browser::active_port(app, str_arg(a, "profile").as_deref()).await?;
-    let v = browser::eval_value(port, &script).await?;
+    let cdp = browser::active_cdp(app, str_arg(a, "profile").as_deref()).await?;
+    let v = browser::eval_value(&cdp, &script).await?;
     Ok(json!({"ok": true, "value": v}))
 }
 
@@ -369,6 +375,20 @@ async fn tool_api_ask(a: &Value) -> Result<Value, String> {
     let model = str_arg(a, "model");
     let max_tokens = a.get("max_tokens").and_then(|v| v.as_u64()).unwrap_or(1024);
     cloud::ask(&provider, &prompt, model.as_deref(), max_tokens).await
+}
+
+async fn tool_chrome_real(app: &App, a: &Value) -> Result<Value, String> {
+    let activar = a.get("activar").and_then(|v| v.as_bool()).unwrap_or(true);
+    let mut cfg = app.cfg();
+    cfg.chrome_real = activar;
+    cfg.save();
+    *app.cfg.write().unwrap() = cfg;
+    if !activar {
+        return Ok(json!({"ok": true, "chrome_real": false}));
+    }
+    let nav = str_arg(a, "navegador").unwrap_or_else(|| "chrome".into());
+    let r = sesiones::activar_depuracion(&nav).await?;
+    Ok(json!({"ok": r["ok"].as_bool().unwrap_or(false), "chrome_real": true, "detalle": r}))
 }
 
 fn tool_sesiones_importar(app: &App, a: &Value) -> Result<Value, String> {

@@ -76,15 +76,15 @@ fn enviar_js(p: &Plat) -> String {
 
 fn respuesta_js(p: &Plat) -> String {
     format!(
-        r#"(function(){{var sels={resp};var cnt=0;for(var i=0;i<sels.length;i++){{var c=document.querySelectorAll(sels[i]).length;if(c>cnt)cnt=c;}}var resp=null;for(var i=0;i<sels.length;i++){{var ns=document.querySelectorAll(sels[i]);if(ns.length){{resp=ns[ns.length-1];break;}}}}var ss={stop};var hasStop=false;for(var i=0;i<ss.length;i++){{var ns=document.querySelectorAll(ss[i]);for(var j=0;j<ns.length;j++){{var n=ns[j];var r=n.getBoundingClientRect();var st=getComputedStyle(n);if(r.width>0&&r.height>0&&st.visibility!=='hidden'&&st.display!=='none'&&!n.disabled){{hasStop=true;break;}}}}if(hasStop)break;}}var txt='';if(resp){{var c=resp.cloneNode(true);var ns={noise};for(var i=0;i<ns.length;i++){{c.querySelectorAll(ns[i]).forEach(function(x){{x.remove();}});}}c.querySelectorAll('code').forEach(function(cd){{var sp=cd.querySelectorAll('span.block');if(sp.length>1){{var t='';sp.forEach(function(s){{t+=s.innerText+'\n';}});cd.textContent=t.replace(/\n$/,'');}}}});var host=document.createElement('div');host.style.cssText='position:absolute;left:-10000px;top:0;width:1000px;overflow:hidden;opacity:0;pointer-events:none';host.appendChild(c);document.body.appendChild(host);txt=(host.innerText||'').trim();host.remove();}}return JSON.stringify({{responses:cnt,hasStop:hasStop,text:txt}});}})()"#,
+        r#"(function(){{var sels={resp};var cnt=0;for(var i=0;i<sels.length;i++){{var c=document.querySelectorAll(sels[i]).length;if(c>cnt)cnt=c;}}var resp=null;for(var i=0;i<sels.length;i++){{var ns=document.querySelectorAll(sels[i]);if(ns.length){{resp=ns[ns.length-1];break;}}}}var ss={stop};var hasStop=false;for(var i=0;i<ss.length;i++){{var ns=document.querySelectorAll(ss[i]);for(var j=0;j<ns.length;j++){{var n=ns[j];var r=n.getBoundingClientRect();var st=getComputedStyle(n);if(r.width>0&&r.height>0&&st.visibility!=='hidden'&&st.display!=='none'&&!n.disabled){{hasStop=true;break;}}}}if(hasStop)break;}}var txt='';if(resp){{var c=resp.cloneNode(true);var ns={noise};for(var i=0;i<ns.length;i++){{c.querySelectorAll(ns[i]).forEach(function(x){{x.remove();}});}}c.querySelectorAll('code').forEach(function(cd){{var sp=cd.querySelectorAll('span.block');if(sp.length>1){{var t='';sp.forEach(function(s){{t+=s.innerText+'\n';}});cd.textContent=t.replace(/\n$/,'');}}}});var host=document.createElement('div');host.style.cssText='position:absolute;left:-10000px;top:0;width:1000px;overflow:hidden;opacity:0;pointer-events:none';host.appendChild(c);document.body.appendChild(host);txt=(host.innerText||'').trim();host.remove();txt=String(txt||'').replace(/[\uE000-\uF8FF]/g,'').split('\n').map(function(l){{return l.trim();}}).filter(function(l){{return l && !/^(ahora|now|just now|hace \d+.*|\d{{1,2}}:\d{{2}}(\s+\d{{1,2}}:\d{{2}})?)$/i.test(l);}}).join('\n').replace(/\n{{3,}}/g,'\n\n').trim();}}return JSON.stringify({{responses:cnt,hasStop:hasStop,text:txt}});}})()"#,
         resp = p.resp,
         stop = p.stop,
         noise = NOISE
     )
 }
 
-async fn evalj(port: u16, js: &str) -> Result<Value, String> {
-    let v = browser::eval_value(port, js).await?;
+async fn evalj(cdp: &browser::Cdp, js: &str) -> Result<Value, String> {
+    let v = browser::eval_value(cdp, js).await?;
     let s = v.as_str().unwrap_or("{}");
     serde_json::from_str(s).map_err(|e| format!("respuesta JS inválida: {e}"))
 }
@@ -104,11 +104,11 @@ pub async fn ask(
     let profile = profile
         .map(|s| s.to_string())
         .unwrap_or_else(|| app.cfg().profile_for_host(&host));
-    let port = browser::ensure_browser(app, &profile).await?;
-    browser::navigate(port, p.home).await?;
+    let cdp = browser::ensure_browser(app, &profile).await?;
+    browser::navigate(&cdp, p.home).await?;
     let mut listo = false;
     for _ in 0..40 {
-        if let Ok(v) = evalj(port, &estado_js(&p)).await {
+        if let Ok(v) = evalj(&cdp, &estado_js(&p)).await {
             if v.get("editor").and_then(|x| x.as_bool()) == Some(true) {
                 listo = true;
                 break;
@@ -122,19 +122,19 @@ pub async fn ask(
             p.id, profile
         ));
     }
-    let base = evalj(port, &estado_js(&p))
+    let base = evalj(&cdp, &estado_js(&p))
         .await
         .ok()
         .and_then(|v| v.get("users").and_then(|x| x.as_u64()))
         .unwrap_or(0);
-    let inj = evalj(port, &inyectar_js(&p, prompt)).await?;
+    let inj = evalj(&cdp, &inyectar_js(&p, prompt)).await?;
     if inj.get("ok").and_then(|x| x.as_bool()) != Some(true) {
         return Err(format!("no se pudo escribir el prompt: {inj}"));
     }
     let mut enviado = false;
     let mut ultimo_error = String::new();
     for _ in 0..40 {
-        match evalj(port, &enviar_js(&p)).await {
+        match evalj(&cdp, &enviar_js(&p)).await {
             Ok(v) if v.get("ok").and_then(|x| x.as_bool()) == Some(true) => {
                 enviado = true;
                 break;
@@ -159,7 +159,7 @@ pub async fn ask(
     let mut visto_stop = false;
     while inicio.elapsed().as_secs() < timeout_s {
         tokio::time::sleep(Duration::from_millis(700)).await;
-        let Ok(st) = evalj(port, &respuesta_js(&p)).await else {
+        let Ok(st) = evalj(&cdp, &respuesta_js(&p)).await else {
             continue;
         };
         let count = st.get("responses").and_then(|x| x.as_u64()).unwrap_or(0);

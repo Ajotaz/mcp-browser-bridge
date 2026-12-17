@@ -273,10 +273,10 @@ pub async fn site_search(
     let profile = profile
         .map(|s| s.to_string())
         .unwrap_or_else(|| app.cfg().profile_for_host(&host));
-    let port = browser::ensure_browser(app, &profile).await?;
-    browser::navigate(port, &url).await?;
+    let cdp = browser::ensure_browser(app, &profile).await?;
+    browser::navigate(&cdp, &url).await?;
     let css = css_sitio(&site_id);
-    let raw = browser::eval_value(port, &extraccion_js(&css)).await?;
+    let raw = browser::eval_value(&cdp, &extraccion_js(&css)).await?;
     let page: Value = serde_json::from_str(raw.as_str().unwrap_or("{}")).map_err(|e| e.to_string())?;
     let (page, items, reto) = extraer(&url, &page, &site_id);
     if reto {
@@ -324,18 +324,18 @@ pub async fn compare(app: &App, urls: &[String], profile: Option<&str>) -> Resul
         let profile = profile
             .map(|s| s.to_string())
             .unwrap_or_else(|| app.cfg().profile_for_host(&host));
-        let port = match browser::ensure_browser(app, &profile).await {
+        let cdp = match browser::ensure_browser(app, &profile).await {
             Ok(p) => p,
             Err(e) => {
                 errores.push(json!({"url": u, "error": e}));
                 continue;
             }
         };
-        if let Err(e) = browser::navigate(port, u).await {
+        if let Err(e) = browser::navigate(&cdp, u).await {
             errores.push(json!({"url": u, "error": e}));
             continue;
         }
-        let raw = match browser::eval_value(port, &extraccion_js(&css_sitio(&host))).await {
+        let raw = match browser::eval_value(&cdp, &extraccion_js(&css_sitio(&host))).await {
             Ok(v) => v,
             Err(e) => {
                 errores.push(json!({"url": u, "error": e}));

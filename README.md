@@ -79,6 +79,7 @@ en Windows; se puede cambiar con la variable `MBB_DATA_DIR`):
 | `site_search` | Busca en `ebay`, `amazon`, `aliexpress` o `mercadolibre` (o en una URL) con tu perfil y extrae listados: título, precio, moneda y URL (JSON-LD, meta tags o selectores CSS); guarda `out/search/...` |
 | `compare` | Abre varias URLs de producto y arma una comparativa guardada en `out/compare/...` (`result.json` y `result.md`) |
 | `ai_ask` | Pregunta a un chat web (`gemini`, `claude` o `duckai`) en tu navegador, espera la respuesta y la guarda en `out/` |
+| `chrome_real` | Usar el **Chrome real** del usuario (su sesión ya iniciada) mediante la depuración remota oficial de Chrome (`chrome_real: true` en la config); `activar: false` vuelve a los perfiles propios |
 | `sesiones_listar` | Lista las sesiones existentes de Chrome/Edge/Brave del usuario (perfil, nombre, correo) |
 | `sesiones_importar` | Importa una sesión existente (perfil de tu navegador) al perfil de la app con sus cookies/almacenamiento; filtro opcional por sitios y asignación a sitios |
 | `api_ask` | Pregunta por la **API oficial** (plan de pago / nube): `provider` `gemini` o `anthropic`; clave en `GEMINI_API_KEY` o `ANTHROPIC_API_KEY`; guarda en `out/api/` |
@@ -135,3 +136,15 @@ En modo `directo` el perfil de origen debe estar cerrado en el navegador mientra
 El mismo flujo está en el panel local (tarjeta «Sesiones existentes de tu navegador»). El perfil de
 origen no se toca; tus sesiones se quedan en tu equipo. Si el perfil de origen estaba abierto, cierra
 y reabre el navegador lanzado por la app para que lea los datos importados.
+
+## Chrome real (sesiones que ya tienes iniciadas)
+
+La vía fiable para usar tus sesiones reales es la **depuración remota oficial de Chrome (144+)**:
+la app escribe el pref `devtools.remote_debugging.user-enabled` en el `Local State` del navegador
+(con copia de seguridad `.mgbak`), abre Chrome y se conecta por el WebSocket que Chrome publica en
+`DevToolsActivePort`. La primera conexión de cada ejecución puede mostrar un aviso **«Allow remote
+debugging?»** en Chrome: hay que pulsarlo una vez. Después, `chrome_real: true` hace que todas las
+herramientas (`ai_ask`, `browser_*`, `site_search`, `compare`) trabajen sobre tu Chrome y tus
+sesiones reales. Las herramientas `sesiones_listar`/`sesiones_importar` (modos `directo` y `copia`)
+siguen disponibles como alternativa, pero con el cifrado App-Bound de Chrome pueden no conservar
+las sesiones.

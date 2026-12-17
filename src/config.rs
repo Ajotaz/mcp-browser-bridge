@@ -42,6 +42,9 @@ pub struct Config {
     pub site_profiles: HashMap<String, String>,
     #[serde(default = "default_max_chars")]
     pub max_chars: usize,
+    /// true: usar el Chrome real del usuario (depuracion remota oficial) en vez de un perfil propio de la app.
+    #[serde(default)]
+    pub chrome_real: bool,
 }
 
 fn default_browser() -> String {
@@ -64,6 +67,7 @@ impl Default for Config {
             profile_dirs: HashMap::new(),
             site_profiles: HashMap::new(),
             max_chars: default_max_chars(),
+            chrome_real: false,
         }
     }
 }
