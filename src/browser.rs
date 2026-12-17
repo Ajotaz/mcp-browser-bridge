@@ -181,8 +181,8 @@ pub async fn ensure_browser(app: &App, profile: &str) -> Result<u16, String> {
             }
         }
     }
-    let exe = resolve_exe(&app.cfg)?;
-    let dir = app.cfg.profile_dir(profile);
+    let exe = resolve_exe(&app.cfg())?;
+    let dir = app.cfg().profile_dir(profile);
     std::fs::create_dir_all(&dir).map_err(|e| format!("no se pudo crear {}: {e}", dir.display()))?;
     let port = puerto_libre();
     let mut cmd = tokio::process::Command::new(&exe);
@@ -227,7 +227,7 @@ pub async fn active_port(app: &App, profile: Option<&str>) -> Result<u16, String
             return Ok(port);
         }
     }
-    let perfil = app.cfg.default_profile.clone();
+    let perfil = app.cfg().default_profile.clone();
     ensure_browser(app, &perfil).await
 }
 

@@ -48,7 +48,7 @@ async fn api_get_config() -> Response {
     )
 }
 
-async fn api_post_config(body: String) -> Response {
+async fn api_post_config(State(app): State<Arc<App>>, body: String) -> Response {
     match serde_json::from_str::<Config>(&body) {
         Ok(cfg) => {
             let browser = cfg.browser.to_ascii_lowercase();
@@ -72,10 +72,13 @@ async fn api_post_config(body: String) -> Response {
                 .map_err(|e| e.to_string())
                 .and_then(|s| std::fs::write(&p, s).map_err(|e| e.to_string()))
             {
-                Ok(_) => cors_json(
-                    StatusCode::OK,
-                    json!({"ok": true, "config": cfg, "path": p.display().to_string(), "restart": true}),
-                ),
+                Ok(_) => {
+                    *app.cfg.write().unwrap() = cfg.clone();
+                    cors_json(
+                        StatusCode::OK,
+                        json!({"ok": true, "config": cfg, "path": p.display().to_string(), "restart": false}),
+                    )
+                }
                 Err(e) => cors_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"ok": false, "error": e})),
             }
         }
@@ -107,24 +110,25 @@ async fn panel_page() -> Html<&'static str> {
 }
 
 async fn api_status(State(app): State<Arc<App>>) -> impl IntoResponse {
-    let exe = browser::resolve_exe(&app.cfg).ok();
+    let cfg = app.cfg();
+    let exe = browser::resolve_exe(&cfg).ok();
     let body = json!({
         "ok": true,
         "version": crate::VERSION,
         "data_dir": data_dir().display().to_string(),
         "config_path": Config::path().display().to_string(),
-        "browser": app.cfg.browser,
+        "browser": cfg.browser,
         "browser_exe": exe.map(|p| p.display().to_string()),
-        "default_profile": app.cfg.default_profile,
-        "profiles": app.cfg.known_profiles(),
-        "site_profiles": app.cfg.site_profiles
+        "default_profile": cfg.default_profile,
+        "profiles": cfg.known_profiles(),
+        "site_profiles": cfg.site_profiles
     });
     ([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")], Json(body))
 }
 
 pub fn nuevo_app() -> App {
     App {
-        cfg: Config::load(),
+        cfg: std::sync::RwLock::new(Config::load()),
         launcher: Mutex::new(HashMap::new()),
         active: Mutex::new(None),
     }

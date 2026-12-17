@@ -103,7 +103,7 @@ pub async fn ask(
     let host = host_of(p.home).unwrap_or_default();
     let profile = profile
         .map(|s| s.to_string())
-        .unwrap_or_else(|| app.cfg.profile_for_host(&host));
+        .unwrap_or_else(|| app.cfg().profile_for_host(&host));
     let port = browser::ensure_browser(app, &profile).await?;
     browser::navigate(port, p.home).await?;
     let mut listo = false;

@@ -79,6 +79,7 @@ en Windows; se puede cambiar con la variable `MBB_DATA_DIR`):
 | `site_search` | Busca en `ebay`, `amazon`, `aliexpress` o `mercadolibre` (o en una URL) con tu perfil y extrae listados: título, precio, moneda y URL (JSON-LD, meta tags o selectores CSS); guarda `out/search/...` |
 | `compare` | Abre varias URLs de producto y arma una comparativa guardada en `out/compare/...` (`result.json` y `result.md`) |
 | `ai_ask` | Pregunta a un chat web (`gemini`, `claude` o `duckai`) en tu navegador, espera la respuesta y la guarda en `out/` |
+| `api_ask` | Pregunta por la **API oficial** (plan de pago / nube): `provider` `gemini` o `anthropic`; clave en `GEMINI_API_KEY` o `ANTHROPIC_API_KEY`; guarda en `out/api/` |
 
 ## Versión web
 
@@ -102,3 +103,15 @@ Con Stripe configurado, el panel muestra «Pagar y pasar a pago»: crea una sesi
 ## Licencia
 
 Comercial propietaria / EULA, titular **Ajotaz**. Ver [LICENSE](LICENSE).
+
+## API oficial (alternativa de pago)
+
+Además de los chats web con tus cuentas, `api_ask` usa las API oficiales:
+
+| Proveedor | Variable de entorno | Modelo por defecto |
+|---|---|---|
+| Gemini | `GEMINI_API_KEY` (o `GOOGLE_API_KEY`) | `gemini-2.5-flash` |
+| Anthropic | `ANTHROPIC_API_KEY` | `claude-sonnet-4-5` |
+
+Parámetros: `provider`, `prompt`, `model` (opcional) y `max_tokens` (solo Anthropic, 1024 por defecto).
+Cada respuesta se guarda en `out/api/<proveedor>/<id>/`.

@@ -272,7 +272,7 @@ pub async fn site_search(
     let host = host_of(&url).unwrap_or_default();
     let profile = profile
         .map(|s| s.to_string())
-        .unwrap_or_else(|| app.cfg.profile_for_host(&host));
+        .unwrap_or_else(|| app.cfg().profile_for_host(&host));
     let port = browser::ensure_browser(app, &profile).await?;
     browser::navigate(port, &url).await?;
     let css = css_sitio(&site_id);
@@ -323,7 +323,7 @@ pub async fn compare(app: &App, urls: &[String], profile: Option<&str>) -> Resul
         let host = host_of(u).unwrap_or_default();
         let profile = profile
             .map(|s| s.to_string())
-            .unwrap_or_else(|| app.cfg.profile_for_host(&host));
+            .unwrap_or_else(|| app.cfg().profile_for_host(&host));
         let port = match browser::ensure_browser(app, &profile).await {
             Ok(p) => p,
             Err(e) => {

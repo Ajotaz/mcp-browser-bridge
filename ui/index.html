@@ -31,7 +31,7 @@
   </div>
   <div class="card">
     <strong>Configuración (config.json)</strong>
-    <p style="color:#aab2c5;font-size:13px">Navegador, perfil por defecto, perfiles/cuentas y perfil por sitio. Se guarda en <code>config.json</code>; los cambios se aplican al reiniciar la app.</p>
+    <p style="color:#aab2c5;font-size:13px">Navegador, perfil por defecto, perfiles/cuentas y perfil por sitio. Se guarda en <code>config.json</code>; los cambios se aplican al guardar.</p>
     <textarea id="cfg" spellcheck="false" style="width:100%;box-sizing:border-box;height:190px;background:#0c0e13;color:#cfe1ff;border:1px solid #1f2430;border-radius:10px;padding:10px;font-family:Consolas,monospace;font-size:12px"></textarea>
     <button id="guardar" type="button">Guardar configuración</button>
     <span id="cfgmsg" style="margin-left:10px;font-size:13px"></span>
@@ -69,7 +69,7 @@ document.getElementById('guardar').addEventListener('click', function () {
   fetch('http://127.0.0.1:8791/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: document.getElementById('cfg').value })
     .then(function (r) { return r.json(); })
     .then(function (j) {
-      if (j.ok) { msg.textContent = 'Guardado. Reinicia la app para aplicar.'; }
+      if (j.ok) { msg.textContent = 'Guardado y aplicado.'; }
       else { msg.textContent = 'Error: ' + (j.error || 'no se pudo guardar'); }
     })
     .catch(function (e) { msg.textContent = 'Error de red: ' + e; });

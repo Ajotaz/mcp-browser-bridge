@@ -1,5 +1,6 @@
 mod ai;
 mod browser;
+mod cloud;
 mod config;
 mod mcp;
 mod panel;
@@ -12,9 +13,16 @@ use tokio::sync::Mutex;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct App {
-    pub cfg: config::Config,
+    pub cfg: std::sync::RwLock<config::Config>,
     pub launcher: Mutex<HashMap<String, u16>>,
     pub active: Mutex<Option<(String, u16)>>,
+}
+
+impl App {
+    /// Copia de la configuración vigente (se recarga al guardar desde el panel).
+    pub fn cfg(&self) -> config::Config {
+        self.cfg.read().unwrap().clone()
+    }
 }
 
 fn block_on<F: std::future::Future>(f: F) -> F::Output {
@@ -52,18 +60,19 @@ fn main() {
         }
         "status" => {
             let app = panel::nuevo_app();
-            let exe = browser::resolve_exe(&app.cfg).ok();
+            let cfg = app.cfg();
+            let exe = browser::resolve_exe(&cfg).ok();
             println!(
                 "{}",
                 serde_json::to_string_pretty(&serde_json::json!({
                     "version": VERSION,
                     "data_dir": config::data_dir().display().to_string(),
                     "config_path": config::Config::path().display().to_string(),
-                    "browser": app.cfg.browser,
+                    "browser": cfg.browser,
                     "browser_exe": exe.map(|p| p.display().to_string()),
-                    "default_profile": app.cfg.default_profile,
-                    "profiles": app.cfg.known_profiles(),
-                    "site_profiles": app.cfg.site_profiles
+                    "default_profile": cfg.default_profile,
+                    "profiles": cfg.known_profiles(),
+                    "site_profiles": cfg.site_profiles
                 }))
                 .unwrap_or_default()
             );

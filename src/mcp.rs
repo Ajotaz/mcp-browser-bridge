@@ -1,5 +1,6 @@
 use crate::ai;
 use crate::browser;
+use crate::cloud;
 use crate::sites;
 use crate::config::{data_dir, host_of, Config};
 use crate::App;
@@ -178,6 +179,19 @@ fn tool_defs() -> Value {
                 }),
                 vec!["platform", "prompt"]
             )
+        },
+        {
+            "name": "api_ask",
+            "description": "Pregunta usando la API oficial (plan de pago / nube): provider gemini o anthropic; la clave se lee de GEMINI_API_KEY o ANTHROPIC_API_KEY.",
+            "inputSchema": args(
+                json!({
+                    "provider": {"type": "string", "enum": ["gemini", "anthropic"]},
+                    "prompt": {"type": "string"},
+                    "model": {"type": "string"},
+                    "max_tokens": {"type": "integer", "description": "Maximo de tokens de respuesta (solo anthropic; por defecto 1024)"}
+                }),
+                vec!["provider", "prompt"]
+            )
         }
     ])
 }
@@ -209,6 +223,7 @@ async fn call_tool(app: &App, params: &Value) -> Result<Value, (i64, String)> {
         "site_search" => tool_site_search(app, a).await,
         "compare" => tool_compare(app, a).await,
         "ai_ask" => tool_ai_ask(app, a).await,
+        "api_ask" => tool_api_ask(a).await,
         _ => return Err((-32602, format!("herramienta desconocida: {name}"))),
     };
     Ok(match result {
@@ -218,7 +233,7 @@ async fn call_tool(app: &App, params: &Value) -> Result<Value, (i64, String)> {
 }
 
 async fn tool_status(app: &App) -> Result<Value, String> {
-    let exe = browser::resolve_exe(&app.cfg).ok();
+    let exe = browser::resolve_exe(&app.cfg()).ok();
     let mut running = serde_json::Map::new();
     for (profile, port) in app.launcher.lock().await.clone() {
         running.insert(profile, json!({"port": port, "alive": browser::port_alive(port).await}));
@@ -228,24 +243,23 @@ async fn tool_status(app: &App) -> Result<Value, String> {
         "version": VERSION,
         "data_dir": data_dir().display().to_string(),
         "config_path": Config::path().display().to_string(),
-        "browser": app.cfg.browser,
+        "browser": app.cfg().browser,
         "browser_exe": exe.map(|p| p.display().to_string()),
-        "default_profile": app.cfg.default_profile,
-        "profiles": app.cfg.known_profiles(),
-        "site_profiles": app.cfg.site_profiles,
+        "default_profile": app.cfg().default_profile,
+        "profiles": app.cfg().known_profiles(),
+        "site_profiles": app.cfg().site_profiles,
         "running": running
     }))
 }
 
 fn tool_profiles(app: &App) -> Value {
-    let profiles: Vec<Value> = app
-        .cfg
+    let cfg = app.cfg();
+    let profiles: Vec<Value> = cfg
         .known_profiles()
         .into_iter()
         .map(|p| {
-            let dir = app.cfg.profile_dir(&p);
-            let sitios: Vec<String> = app
-                .cfg
+            let dir = cfg.profile_dir(&p);
+            let sitios: Vec<String> = cfg
                 .site_profiles
                 .iter()
                 .filter(|(_, v)| **v == p)
@@ -254,7 +268,7 @@ fn tool_profiles(app: &App) -> Value {
             json!({"name": p, "dir": dir.display().to_string(), "exists": dir.exists(), "sites": sitios})
         })
         .collect();
-    json!({"ok": true, "profiles": profiles, "default_profile": app.cfg.default_profile})
+    json!({"ok": true, "profiles": profiles, "default_profile": cfg.default_profile})
 }
 
 async fn tool_open(app: &App, a: &Value) -> Result<Value, String> {
@@ -264,12 +278,12 @@ async fn tool_open(app: &App, a: &Value) -> Result<Value, String> {
     }
     let profile = str_arg(a, "profile").unwrap_or_else(|| {
         host_of(&url)
-            .map(|h| app.cfg.profile_for_host(&h))
-            .unwrap_or_else(|| app.cfg.default_profile.clone())
+            .map(|h| app.cfg().profile_for_host(&h))
+            .unwrap_or_else(|| app.cfg().default_profile.clone())
     });
     let port = browser::ensure_browser(app, &profile).await?;
     browser::navigate(port, &url).await?;
-    let max = a.get("max_chars").and_then(|v| v.as_u64()).map(|n| n as usize).unwrap_or(app.cfg.max_chars);
+    let max = a.get("max_chars").and_then(|v| v.as_u64()).map(|n| n as usize).unwrap_or(app.cfg().max_chars);
     let mut page = browser::read_page(port, max).await?;
     if let Value::Object(ref mut m) = page {
         m.insert("ok".into(), json!(true));
@@ -281,7 +295,7 @@ async fn tool_open(app: &App, a: &Value) -> Result<Value, String> {
 
 async fn tool_read(app: &App, a: &Value) -> Result<Value, String> {
     let port = browser::active_port(app, str_arg(a, "profile").as_deref()).await?;
-    let max = a.get("max_chars").and_then(|v| v.as_u64()).map(|n| n as usize).unwrap_or(app.cfg.max_chars);
+    let max = a.get("max_chars").and_then(|v| v.as_u64()).map(|n| n as usize).unwrap_or(app.cfg().max_chars);
     let mut page = browser::read_page(port, max).await?;
     if let Value::Object(ref mut m) = page {
         m.insert("ok".into(), json!(true));
@@ -322,6 +336,14 @@ async fn tool_eval(app: &App, a: &Value) -> Result<Value, String> {
     let port = browser::active_port(app, str_arg(a, "profile").as_deref()).await?;
     let v = browser::eval_value(port, &script).await?;
     Ok(json!({"ok": true, "value": v}))
+}
+
+async fn tool_api_ask(a: &Value) -> Result<Value, String> {
+    let provider = str_arg(a, "provider").ok_or("falta 'provider'")?;
+    let prompt = str_arg(a, "prompt").ok_or("falta 'prompt'")?;
+    let model = str_arg(a, "model");
+    let max_tokens = a.get("max_tokens").and_then(|v| v.as_u64()).unwrap_or(1024);
+    cloud::ask(&provider, &prompt, model.as_deref(), max_tokens).await
 }
 
 async fn tool_site_search(app: &App, a: &Value) -> Result<Value, String> {
