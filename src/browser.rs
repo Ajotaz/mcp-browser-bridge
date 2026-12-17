@@ -291,15 +291,111 @@ type RealWs = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStre
 static REAL_WS: tokio::sync::Mutex<Option<(String, RealWs, std::collections::HashMap<String, String>)>> =
     tokio::sync::Mutex::const_new(None);
 
+/// Auto-pulsa «Permitir» en el diálogo «¿Permitir depuración remota?» de Chrome (Windows, UI Automation).
+#[cfg(windows)]
+async fn auto_permitir() -> Option<String> {
+    let script = r#"
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$root = [System.Windows.Automation.AutomationElement]::RootElement
+$cond = [System.Windows.Automation.Condition]::TrueCondition
+$fin = (Get-Date).AddSeconds(9)
+while ((Get-Date) -lt $fin) {
+  $wins = $root.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)
+  foreach ($w in $wins) {
+    $proc = (Get-Process -Id $w.Current.ProcessId -ErrorAction SilentlyContinue).ProcessName
+    if ($proc -notmatch 'chrome|msedge|brave') { continue }
+    $all = $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+    foreach ($e in $all) {
+      $ct = $e.Current.ControlType.ProgrammaticName
+      $nm = [string]$e.Current.Name
+      if (($ct -eq 'ControlType.Pane' -or $ct -eq 'ControlType.Window') -and ($nm -match 'depuraci[oó]n remota|remote debug|Remote-Debug|d[ée]bogage|depurazione remota|remote debugging')) {
+        $desc = $e.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+        foreach ($b in $desc) {
+          if ($b.Current.ControlType.ProgrammaticName -ne 'ControlType.Button') { continue }
+          $bn = [string]$b.Current.Name
+          if ($bn -match '^(Allow|Permitir|Zulassen|Erlauben|Autoriser|Consenti|Consentire|Toestaan|Tillåt|Tillat|Tillad|Godkänn|允许|允許|許可|Разрешить)$') {
+            try {
+              $ip = $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+              $ip.Invoke()
+              Write-Output ("CLICK:" + $bn)
+            } catch {
+              try { $b.SetFocus(); [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Write-Output ("CLICK-ENTER:" + $bn) } catch {}
+            }
+          }
+        }
+      }
+    }
+  }
+  Start-Sleep -Milliseconds 250
+}
+"#;
+    let mut bytes: Vec<u8> = Vec::new();
+    for u in script.encode_utf16() {
+        bytes.extend_from_slice(&u.to_le_bytes());
+    }
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let out = tokio::process::Command::new("powershell")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &b64])
+        .output()
+        .await
+        .ok()?;
+    let txt = String::from_utf8_lossy(&out.stdout).to_string();
+    if txt.contains("CLICK") {
+        Some(txt)
+    } else {
+        None
+    }
+}
+
+#[cfg(not(windows))]
+async fn auto_permitir() -> Option<String> {
+    None
+}
+
+/// Conecta al Chrome real; si Chrome muestra el aviso de permiso, lo pulsa automáticamente.
+async fn conectar_real(ws_url: &str) -> Result<RealWs, String> {
+    let aprobador = tokio::spawn(async {
+        for _ in 0..10 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if auto_permitir().await.is_some() {
+                break;
+            }
+        }
+    });
+    let mut ultimo = String::new();
+    for _ in 0..10 {
+        match tokio::time::timeout(Duration::from_secs(4), tokio_tungstenite::connect_async(ws_url)).await {
+            Ok(Ok((ws, _))) => {
+                aprobador.abort();
+                return Ok(ws);
+            }
+            Ok(Err(e)) => ultimo = format!("CDP connect: {e}"),
+            Err(_) => ultimo = "timeout CDP connect".to_string(),
+        }
+        tokio::time::sleep(Duration::from_millis(800)).await;
+    }
+    aprobador.abort();
+    Err(ultimo)
+}
+
+/// ¿Hay algo escuchando en 127.0.0.1:puerto? (distingue un DevToolsActivePort válido de uno viejo).
+pub async fn puerto_cdp_vivo(port: u16) -> bool {
+    tokio::time::timeout(
+        Duration::from_millis(600),
+        tokio::net::TcpStream::connect(("127.0.0.1", port)),
+    )
+    .await
+    .map(|r| r.is_ok())
+    .unwrap_or(false)
+}
+
 async fn ws_real(ws_url: &str, target: Option<&str>, method: &str, params: Value) -> Result<Value, String> {
     let mut guard = REAL_WS.lock().await;
     let recomponer = guard.as_ref().map(|(u, _, _)| u != ws_url).unwrap_or(true);
     if recomponer {
         *guard = None;
-        let (ws, _) = tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::connect_async(ws_url))
-            .await
-            .map_err(|_| "timeout CDP connect".to_string())?
-            .map_err(|e| format!("CDP connect: {e}"))?;
+        let ws = conectar_real(ws_url).await?;
         *guard = Some((ws_url.to_string(), ws, std::collections::HashMap::new()));
     }
     let (_, ws, sesiones) = guard.as_mut().unwrap();

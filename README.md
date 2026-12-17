@@ -151,6 +151,7 @@ las sesiones.
 
 ### Cómo usarlo sin extensión (resumen)
 
-1. Abre la app de escritorio (o llama a la herramienta `chrome_real` con `activar: true`): activa el interruptor de depuración remota de Chrome, abre Chrome si hace falta y se conecta.
-2. Chrome muestra **una vez** «Allow remote debugging?»: pulsa Allow. Mientras la app de escritorio siga abierta mantiene una **conexión testigo**, así que reiniciar el cliente MCP ya no vuelve a preguntar.
-3. Si cierras y reabres Chrome, Chrome pide Allow una vez más (no tiene casilla «recordar»; el pedido oficial fue cerrado como no planeado). Si no quieres ver nunca ese aviso: usa un perfil propio de la app (inicias sesión una vez, sin avisos) o una extensión.
+1. Abre la app de escritorio (o llama a la herramienta `chrome_real` con `activar: true`): activa el interruptor de depuración remota de Chrome, abre Chrome con el último perfil usado si hace falta y se conecta.
+2. **No hay que pulsar nada**: la app pulsa automáticamente **«Permitir»** en el aviso «¿Permitir depuración remota?» de Chrome (UI Automation de Windows). En otros sistemas el aviso se pulsa a mano.
+3. Mientras la app de escritorio siga abierta mantiene una **conexión testigo**, así que reiniciar el cliente MCP ya no vuelve a preguntar. Si Chrome se reinicia, la app vuelve a lanzarlo y a aceptar el aviso sola.
+4. Si se prefiere cero avisos también en otros sistemas: usar un perfil propio de la app (iniciar sesión una vez en ese perfil) o una extensión.

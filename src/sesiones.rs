@@ -312,9 +312,14 @@ pub async fn activar_depuracion(navegador: &str) -> Result<Value, String> {
         return Err(format!("navegador no encontrado: {navegador} (chrome, edge o brave)"));
     };
     let ls = base.join("Local State");
+    let mut perfil_usado: Option<String> = None;
     if ls.exists() {
         let texto = std::fs::read_to_string(&ls).map_err(|e| format!("Local State: {e}"))?;
         let mut estado: Value = serde_json::from_str(&texto).map_err(|e| format!("Local State: {e}"))?;
+        perfil_usado = estado
+            .pointer("/profile/last_used")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
         let ya = estado
             .pointer("/devtools/remote_debugging/user-enabled")
             .and_then(|v| v.as_bool());
@@ -341,12 +346,30 @@ pub async fn activar_depuracion(navegador: &str) -> Result<Value, String> {
     }
     let act = base.join("DevToolsActivePort");
     let mut lanzado = false;
-    if act.exists() && crate::browser::detectar_real().await.is_none() {
-        let _ = std::fs::remove_file(&act);
+    if act.exists() {
+        let puerto = std::fs::read_to_string(&act)
+            .ok()
+            .and_then(|txt| txt.lines().next().map(|l| l.trim().parse::<u16>().ok()))
+            .flatten()
+            .unwrap_or(0);
+        let escucha = if puerto > 0 {
+            crate::browser::puerto_cdp_vivo(puerto).await
+        } else {
+            false
+        };
+        if !escucha {
+            let _ = std::fs::remove_file(&act);
+        }
     }
     if !act.exists() {
         if let Some(exe) = crate::browser::exe_de(&nav) {
-            let _ = std::process::Command::new(exe).spawn();
+            let mut cmd = std::process::Command::new(exe);
+            // Abrir directamente la ventana de navegador del último perfil usado (evita el
+            // selector de perfiles, donde Chrome no tiene "last active browser" y deniega la conexión).
+            if let Some(perfil) = perfil_usado.filter(|p| !p.trim().is_empty()) {
+                cmd.arg(format!("--profile-directory={perfil}"));
+            }
+            let _ = cmd.spawn();
             lanzado = true;
             for _ in 0..40 {
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
