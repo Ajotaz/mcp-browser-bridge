@@ -3,6 +3,7 @@ mod browser;
 mod config;
 mod mcp;
 mod panel;
+mod sites;
 mod web;
 
 use std::collections::HashMap;

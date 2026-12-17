@@ -70,6 +70,9 @@ en Windows; se puede cambiar con la variable `MBB_DATA_DIR`):
 | `browser_click` | Clic en un selector CSS |
 | `browser_type` | Escribe en un campo (input, textarea o contenteditable) |
 | `browser_screenshot` | Captura la página en PNG y devuelve la ruta |
+| `browser_eval` | Evalúa JavaScript en la página activa y devuelve el resultado |
+| `site_search` | Busca en `ebay`, `amazon`, `aliexpress` o `mercadolibre` (o en una URL) con tu perfil y extrae listados: título, precio, moneda y URL (JSON-LD, meta tags o selectores CSS); guarda `out/search/...` |
+| `compare` | Abre varias URLs de producto y arma una comparativa guardada en `out/compare/...` (`result.json` y `result.md`) |
 | `ai_ask` | Pregunta a un chat web (`gemini`, `claude` o `duckai`) en tu navegador, espera la respuesta y la guarda en `out/` |
 
 ## Versión web

@@ -1,5 +1,6 @@
 use crate::ai;
 use crate::browser;
+use crate::sites;
 use crate::config::{data_dir, host_of, Config};
 use crate::App;
 use crate::VERSION;
@@ -131,6 +132,41 @@ fn tool_defs() -> Value {
             "inputSchema": args(json!({"profile": {"type": "string"}}), vec![])
         },
         {
+            "name": "site_search",
+            "description": "Busca en un sitio (ebay, amazon, aliexpress, mercadolibre) o abre una URL de búsqueda con tu navegador/perfil y extrae los listados (título, precio, URL) en JSON, guardándolos en disco.",
+            "inputSchema": args(
+                json!({
+                    "site": {"type": "string"},
+                    "query": {"type": "string"},
+                    "url": {"type": "string", "description": "URL de búsqueda concreta (alternativa a site+query)"},
+                    "profile": {"type": "string"}
+                }),
+                vec![]
+            )
+        },
+        {
+            "name": "compare",
+            "description": "Abre varias URLs de producto con tu navegador (perfil por sitio o indicado) y arma una comparativa (título, precio, moneda, URL) guardada en out/compare.",
+            "inputSchema": args(
+                json!({
+                    "urls": {"type": "array", "items": {"type": "string"}},
+                    "profile": {"type": "string"}
+                }),
+                vec!["urls"]
+            )
+        },
+        {
+            "name": "browser_eval",
+            "description": "Evalúa una expresión JavaScript en la página activa y devuelve su resultado (para extraer datos a medida).",
+            "inputSchema": args(
+                json!({
+                    "script": {"type": "string"},
+                    "profile": {"type": "string"}
+                }),
+                vec!["script"]
+            )
+        },
+        {
             "name": "ai_ask",
             "description": "Pregunta a un chat web (gemini, claude o duckai) en tu navegador con tu cuenta, espera la respuesta y la guarda en disco.",
             "inputSchema": args(
@@ -169,6 +205,9 @@ async fn call_tool(app: &App, params: &Value) -> Result<Value, (i64, String)> {
         "browser_click" => tool_click(app, a).await,
         "browser_type" => tool_type(app, a).await,
         "browser_screenshot" => tool_screenshot(app, a).await,
+        "browser_eval" => tool_eval(app, a).await,
+        "site_search" => tool_site_search(app, a).await,
+        "compare" => tool_compare(app, a).await,
         "ai_ask" => tool_ai_ask(app, a).await,
         _ => return Err((-32602, format!("herramienta desconocida: {name}"))),
     };
@@ -276,4 +315,34 @@ async fn tool_ai_ask(app: &App, a: &Value) -> Result<Value, String> {
     let prompt = str_arg(a, "prompt").ok_or("falta 'prompt'")?;
     let timeout_s = a.get("timeout_s").and_then(|v| v.as_u64()).unwrap_or(120);
     ai::ask(app, &platform, &prompt, str_arg(a, "profile").as_deref(), timeout_s).await
+}
+
+async fn tool_eval(app: &App, a: &Value) -> Result<Value, String> {
+    let script = str_arg(a, "script").ok_or("falta 'script'")?;
+    let port = browser::active_port(app, str_arg(a, "profile").as_deref()).await?;
+    let v = browser::eval_value(port, &script).await?;
+    Ok(json!({"ok": true, "value": v}))
+}
+
+async fn tool_site_search(app: &App, a: &Value) -> Result<Value, String> {
+    let site = str_arg(a, "site");
+    let url = str_arg(a, "url");
+    let query = str_arg(a, "query");
+    sites::site_search(
+        app,
+        site.as_deref(),
+        url.as_deref(),
+        query.as_deref(),
+        str_arg(a, "profile").as_deref(),
+    )
+    .await
+}
+
+async fn tool_compare(app: &App, a: &Value) -> Result<Value, String> {
+    let urls: Vec<String> = a
+        .get("urls")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+        .unwrap_or_default();
+    sites::compare(app, &urls, str_arg(a, "profile").as_deref()).await
 }
