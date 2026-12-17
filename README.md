@@ -124,8 +124,13 @@ La app puede usar las sesiones que ya tienes iniciadas en tu Chrome, Edge o Brav
 muestra los perfiles (nombre y correo) y `sesiones_importar` copia al perfil de la app el que elijas
 (`navegador`, `dir`, `destino`), con sus cookies y almacenamiento. Parámetros opcionales:
 
-- `sitios`: dominios cuyas cookies se conservan (p. ej. `["google.com", "claude.ai"]`); el resto se borran de la copia.
+- `modo` (por defecto `directo`): `directo` usa tu **perfil real** del navegador (enlace de directorio + `--profile-directory`) con tu sesión ya iniciada, sin copiar cookies; `copia` copia la sesión al perfil de la app y admite filtro por sitios.
+- `sitios` (solo en `copia`): dominios cuyas cookies se conservan (p. ej. `["google.com", "claude.ai"]`); el resto se borran de la copia.
 - `asignar`: hosts que quedan asignados a ese perfil en `site_profiles` (p. ej. `["gemini.google.com", "claude.ai"]`).
+
+En modo `directo` el perfil de origen debe estar cerrado en el navegador mientras lo use la app (Chrome no abre dos instancias de depuración del mismo perfil).
+
+**Aviso:** en Chrome reciente para Windows, las cookies se cifran con App-Bound Encryption ligada a la ruta del perfil; al abrir un perfil importado (copia o enlace) las sesiones pueden no reconocerse. Si eso pasa, inicia sesión una vez en el perfil propio de la app (`browser_open` a la web) y quedará guardada ahí.
 
 El mismo flujo está en el panel local (tarjeta «Sesiones existentes de tu navegador»). El perfil de
 origen no se toca; tus sesiones se quedan en tu equipo. Si el perfil de origen estaba abierto, cierra

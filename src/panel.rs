@@ -67,9 +67,10 @@ async fn api_sesiones_importar(
         return cors_json(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "falta 'dir'"}));
     };
     let destino = texto("destino").unwrap_or_else(|| "default".into());
+    let modo = texto("modo").unwrap_or_else(|| "directo".into());
     let sitios = lista("sitios");
     let asignar = lista("asignar");
-    match sesiones::importar(app.as_ref(), &navegador, &dir, &destino, sitios.as_deref(), asignar.as_deref()) {
+    match sesiones::importar(app.as_ref(), &navegador, &dir, &destino, &modo, sitios.as_deref(), asignar.as_deref()) {
         Ok(v) => cors_json(StatusCode::OK, v),
         Err(e) => cors_json(StatusCode::BAD_REQUEST, json!({"ok": false, "error": e})),
     }

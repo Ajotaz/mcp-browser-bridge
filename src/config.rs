@@ -34,6 +34,9 @@ pub struct Config {
     /// perfil -> carpeta (absoluta o relativa a data/profiles)
     #[serde(default)]
     pub profiles: HashMap<String, String>,
+    /// perfil -> subcarpeta del navegador (Default, Profile 2, ...) cuando la carpeta es un User Data completo
+    #[serde(default)]
+    pub profile_dirs: HashMap<String, String>,
     /// host (p. ej. "ebay.com") -> perfil/cuenta
     #[serde(default)]
     pub site_profiles: HashMap<String, String>,
@@ -58,6 +61,7 @@ impl Default for Config {
             browser_path: None,
             default_profile: default_profile(),
             profiles: HashMap::new(),
+            profile_dirs: HashMap::new(),
             site_profiles: HashMap::new(),
             max_chars: default_max_chars(),
         }
@@ -117,10 +121,21 @@ impl Config {
         }
     }
 
+    /// Subcarpeta del navegador para un perfil (Default si no se indica).
+    pub fn profile_directory(&self, name: &str) -> String {
+        self.profile_dirs
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| "Default".to_string())
+    }
+
     pub fn known_profiles(&self) -> Vec<String> {
         let mut set = std::collections::BTreeSet::new();
         set.insert(self.default_profile.clone());
         for k in self.profiles.keys() {
+            set.insert(k.clone());
+        }
+        for k in self.profile_dirs.keys() {
             set.insert(k.clone());
         }
         for v in self.site_profiles.values() {

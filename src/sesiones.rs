@@ -137,12 +137,86 @@ fn contar_y_filtrar_cookies(ruta: &Path, sitios: Option<&[String]>) -> Result<(u
     Ok((conservadas, total))
 }
 
+#[cfg(windows)]
+fn crear_enlace(link: &Path, target: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    if link.exists() {
+        let _ = std::fs::remove_dir(link);
+    }
+    if let Some(p) = link.parent() {
+        let _ = std::fs::create_dir_all(p);
+    }
+    let out = std::process::Command::new("cmd")
+        .args([
+            "/C",
+            "mklink",
+            "/J",
+            &link.display().to_string(),
+            &target.display().to_string(),
+        ])
+        .creation_flags(0x0800_0000)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(format!("mklink /J falló: {}", String::from_utf8_lossy(&out.stderr)));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn crear_enlace(link: &Path, target: &Path) -> Result<(), String> {
+    if let Some(p) = link.parent() {
+        let _ = std::fs::create_dir_all(p);
+    }
+    std::os::unix::fs::symlink(target, link).map_err(|e| e.to_string())
+}
+
+/// Modo directo: la app usa el User Data real del navegador del usuario (sesión existente, sin
+/// copiar cookies) a través de un enlace de directorio, con la subcarpeta del perfil elegido.
+fn importar_directo(
+    app: &App,
+    navegador: &str,
+    dir: &str,
+    base: &Path,
+    origen: &Path,
+    destino: &str,
+    asignar: Option<&[String]>,
+) -> Result<Value, String> {
+    let enlace = data_dir().join("vinc").join(destino);
+    crear_enlace(&enlace, base)?;
+    let mut cfg = app.cfg();
+    cfg.profiles.insert(destino.to_string(), enlace.display().to_string());
+    cfg.profile_dirs.insert(destino.to_string(), dir.to_string());
+    if let Some(hosts) = asignar.filter(|a| !a.is_empty()) {
+        for h in hosts {
+            let h = h.trim();
+            if !h.is_empty() {
+                cfg.site_profiles.insert(h.to_string(), destino.to_string());
+            }
+        }
+    }
+    cfg.save();
+    *app.cfg.write().unwrap() = cfg;
+    let _ = origen;
+    Ok(json!({
+        "ok": true,
+        "modo": "directo",
+        "navegador": navegador,
+        "origen": dir,
+        "destino": destino,
+        "perfil": enlace.display().to_string(),
+        "user_data": base.display().to_string(),
+        "nota": "La app usará tu perfil real: cierra Chrome si está abierto y vuelve a abrir el navegador desde la app."
+    }))
+}
+
 /// Importa un perfil/sesión existente del navegador del usuario al perfil de la app.
 pub fn importar(
     app: &App,
     navegador: &str,
     dir: &str,
     destino: &str,
+    modo: &str,
     sitios: Option<&[String]>,
     asignar: Option<&[String]>,
 ) -> Result<Value, String> {
@@ -165,6 +239,9 @@ pub fn importar(
         }
     }
     let destino = if destino.trim().is_empty() { "default" } else { destino.trim() };
+    if modo == "directo" {
+        return importar_directo(app, &nav, dir, &base, &origen, destino, asignar);
+    }
     let cfg = app.cfg();
     let dir_destino = cfg.profile_dir(destino);
     let bajo_datos = dir_destino.starts_with(data_dir().join("profiles"));

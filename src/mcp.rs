@@ -206,6 +206,7 @@ fn tool_defs() -> Value {
             "inputSchema": args(
                 json!({
                     "navegador": {"type": "string", "enum": ["chrome", "edge", "brave"]},
+                    "modo": {"type": "string", "enum": ["directo", "copia"], "description": "directo (por defecto): usa tu perfil real con su sesion; copia: copia la sesion al perfil de la app con filtro de sitios"},
                     "dir": {"type": "string", "description": "Carpeta del perfil de origen (p. ej. Profile 2 o Default)"},
                     "destino": {"type": "string", "description": "Nombre del perfil de la app (por defecto default)"},
                     "sitios": {"type": "array", "items": {"type": "string"}, "description": "Dominios cuyas cookies conservar (p. ej. google.com, claude.ai)"},
@@ -374,6 +375,7 @@ fn tool_sesiones_importar(app: &App, a: &Value) -> Result<Value, String> {
     let navegador = str_arg(a, "navegador").unwrap_or_else(|| "chrome".into());
     let dir = str_arg(a, "dir").ok_or("falta 'dir' (p. ej. Profile 2)")?;
     let destino = str_arg(a, "destino").unwrap_or_else(|| "default".into());
+    let modo = str_arg(a, "modo").unwrap_or_else(|| "directo".into());
     let lista = |k: &str| -> Option<Vec<String>> {
         a.get(k).and_then(|v| v.as_array()).map(|arr| {
             arr.iter()
@@ -383,7 +385,7 @@ fn tool_sesiones_importar(app: &App, a: &Value) -> Result<Value, String> {
     };
     let sitios = lista("sitios");
     let asignar = lista("asignar");
-    sesiones::importar(app, &navegador, &dir, &destino, sitios.as_deref(), asignar.as_deref())
+    sesiones::importar(app, &navegador, &dir, &destino, &modo, sitios.as_deref(), asignar.as_deref())
 }
 
 async fn tool_site_search(app: &App, a: &Value) -> Result<Value, String> {

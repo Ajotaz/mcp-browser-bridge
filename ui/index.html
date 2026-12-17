@@ -33,6 +33,7 @@
     <strong>Sesiones existentes de tu navegador</strong>
     <p style="color:#aab2c5;font-size:13px">Elige un perfil ya iniciado (Chrome, Edge o Brave) para importar su sesión al perfil de la app; puedes filtrar los dominios cuyas cookies conservar y asignar el perfil a unos sitios.</p>
     <select id="sesionSel" style="padding:8px;border-radius:9px;background:#0c0e13;color:#cfe1ff;border:1px solid #1f2430;max-width:100%"></select>
+    <select id="sesionModo" style="padding:8px;border-radius:9px;background:#0c0e13;color:#cfe1ff;border:1px solid #1f2430"><option value="directo">directo (usar mi perfil real con su sesión)</option><option value="copia">copia (copiar cookies filtradas)</option></select>
     <p>
       <input id="sesionDest" placeholder="perfil en la app (default)" style="padding:8px;border-radius:9px;border:1px solid #1f2430;background:#0c0e13;color:#cfe1ff">
       <input id="sesionSitios" placeholder="sitios a conservar: google.com, claude.ai" style="padding:8px;border-radius:9px;border:1px solid #1f2430;background:#0c0e13;color:#cfe1ff;width:280px">
@@ -107,9 +108,9 @@ document.getElementById('importar').addEventListener('click', function () {
   msg.textContent = 'Importando…';
   fetch('http://127.0.0.1:8791/api/sesiones/importar', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ navegador: partes[0], dir: partes[1], destino: document.getElementById('sesionDest').value || 'default', sitios: sitios, asignar: asignar })
+    body: JSON.stringify({ navegador: partes[0], dir: partes[1], destino: document.getElementById('sesionDest').value || 'default', modo: document.getElementById('sesionModo').value, sitios: sitios, asignar: asignar })
   }).then(function (r) { return r.json(); }).then(function (j) {
-    msg.textContent = j.ok ? ('Importada: ' + j.cookies_conservadas + '/' + j.cookies_totales + ' cookies en el perfil ' + j.destino + '. Cierra y reabre el navegador del perfil si estaba abierto.') : ('Error: ' + (j.error || 'no se pudo importar'));
+    msg.textContent = j.ok ? (j.modo === 'directo' ? ('Perfil real enlazado como ' + j.destino + '. Cierra Chrome si estaba abierto y usa el perfil desde la app.') : ('Importada: ' + j.cookies_conservadas + '/' + j.cookies_totales + ' cookies en el perfil ' + j.destino + '.')) : ('Error: ' + (j.error || 'no se pudo importar'));
   }).catch(function (e) { msg.textContent = 'Error de red: ' + e; });
 });
 </script>

@@ -229,7 +229,7 @@ pub async fn ensure_browser(app: &App, profile: &str) -> Result<u16, String> {
         .args([
             "--no-first-run",
             "--no-default-browser-check",
-            "--profile-directory=Default",
+            &format!("--profile-directory={}", app.cfg().profile_directory(profile)),
             "--disable-features=Translate",
             "--remote-allow-origins=*",
             "--window-size=1280,900",
