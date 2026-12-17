@@ -31,12 +31,12 @@
   </div>
   <div class="card">
     <strong>Sesiones existentes de tu navegador</strong>
-    <p style="color:#aab2c5;font-size:13px">Elige un perfil ya iniciado (Chrome, Edge o Brave) para importar su sesión al perfil de la app; puedes filtrar los dominios cuyas cookies conservar y asignar el perfil a unos sitios.</p>
+    <p style="color:#aab2c5;font-size:13px">Elige un perfil ya iniciado (Chrome, Edge o Brave) para importar su sesión completa al perfil de la app. La app nunca borra datos de sesión: no filtra cookies y te avisa si el destino ya existe. Puedes asignar el perfil a unos sitios.</p>
     <select id="sesionSel" style="padding:8px;border-radius:9px;background:#0c0e13;color:#cfe1ff;border:1px solid #1f2430;max-width:100%"></select>
-    <select id="sesionModo" style="padding:8px;border-radius:9px;background:#0c0e13;color:#cfe1ff;border:1px solid #1f2430"><option value="directo">directo (usar mi perfil real con su sesión)</option><option value="copia">copia (copiar cookies filtradas)</option></select>
+    <select id="sesionModo" style="padding:8px;border-radius:9px;background:#0c0e13;color:#cfe1ff;border:1px solid #1f2430"><option value="directo">directo (usar mi perfil real con su sesión)</option><option value="copia">copia (copiar la sesión completa a un perfil nuevo)</option></select>
     <p>
       <input id="sesionDest" placeholder="perfil en la app (default)" style="padding:8px;border-radius:9px;border:1px solid #1f2430;background:#0c0e13;color:#cfe1ff">
-      <input id="sesionSitios" placeholder="sitios a conservar: google.com, claude.ai" style="padding:8px;border-radius:9px;border:1px solid #1f2430;background:#0c0e13;color:#cfe1ff;width:280px">
+      <input id="sesionSitios" placeholder="sitios (opcional, ya no se filtra: se conserva todo)" style="padding:8px;border-radius:9px;border:1px solid #1f2430;background:#0c0e13;color:#cfe1ff;width:280px">
       <input id="sesionAsignar" placeholder="asignar a: gemini.google.com, claude.ai" style="padding:8px;border-radius:9px;border:1px solid #1f2430;background:#0c0e13;color:#cfe1ff;width:280px">
     </p>
     <button id="importar" type="button">Importar sesión</button>

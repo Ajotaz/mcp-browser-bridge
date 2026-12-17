@@ -207,11 +207,11 @@ fn tool_defs() -> Value {
         },
         {
             "name": "sesiones_importar",
-            "description": "Importa una sesion existente del usuario (perfil de su navegador) al perfil de la app, con sus cookies y almacenamiento; opcionalmente filtra por sitios y asigna el perfil a esos sitios.",
+            "description": "Importa una sesion existente del usuario (perfil de su navegador) al perfil de la app con TODA su sesion (cookies, almacenamiento, historial). La app nunca borra datos de sesion: no filtra cookies ni sobrescribe un perfil existente (si el destino existe, da error). Opcionalmente asigna el perfil a unos sitios.",
             "inputSchema": args(
                 json!({
                     "navegador": {"type": "string", "enum": ["chrome", "edge", "brave"]},
-                    "modo": {"type": "string", "enum": ["directo", "copia"], "description": "directo (por defecto): usa tu perfil real con su sesion; copia: copia la sesion al perfil de la app con filtro de sitios"},
+                    "modo": {"type": "string", "enum": ["directo", "copia"], "description": "directo (por defecto): usa tu perfil real con su sesion (enlace); copia: copia completa de la sesion a un perfil NUEVO de la app (no borra nada)"},
                     "dir": {"type": "string", "description": "Carpeta del perfil de origen (p. ej. Profile 2 o Default)"},
                     "destino": {"type": "string", "description": "Nombre del perfil de la app (por defecto default)"},
                     "sitios": {"type": "array", "items": {"type": "string"}, "description": "Dominios cuyas cookies conservar (p. ej. google.com, claude.ai)"},

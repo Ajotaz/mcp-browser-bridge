@@ -104,44 +104,31 @@ fn copiar_dir(origen: &Path, destino: &Path, profundidad: usize) -> Result<(), S
     Ok(())
 }
 
-fn contar_y_filtrar_cookies(ruta: &Path, sitios: Option<&[String]>) -> Result<(usize, usize), String> {
+/// Cuenta las cookies de la copia SIN borrar ninguna (la app nunca elimina datos de sesión).
+fn contar_cookies(ruta: &Path) -> Result<usize, String> {
     if !ruta.exists() {
-        return Ok((0, 0));
+        return Ok(0);
     }
     let conn = rusqlite::Connection::open(ruta).map_err(|e| format!("Cookies: {e}"))?;
-    let mut stmt = conn
-        .prepare("SELECT rowid, host_key FROM cookies")
+    let total: i64 = conn
+        .query_row("SELECT COUNT(*) FROM cookies", [], |r| r.get(0))
         .map_err(|e| e.to_string())?;
-    let filas: Vec<(i64, String)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-        .map_err(|e| e.to_string())?
-        .filter_map(|r| r.ok())
-        .collect();
-    let total = filas.len();
-    let Some(sitios) = sitios.filter(|s| !s.is_empty()) else {
-        return Ok((total, total));
-    };
-    let permitidos: Vec<String> = sitios.iter().map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect();
-    let mut conservadas = 0usize;
-    for (rowid, host) in &filas {
-        let h = host.trim_start_matches('.').to_ascii_lowercase();
-        let vale = permitidos.iter().any(|s| {
-            h == *s || h.ends_with(&format!(".{s}")) || s.ends_with(&format!(".{h}"))
-        });
-        if vale {
-            conservadas += 1;
-        } else {
-            let _ = conn.execute("DELETE FROM cookies WHERE rowid = ?1", [rowid]);
-        }
-    }
-    Ok((conservadas, total))
+    Ok(total as usize)
 }
 
 #[cfg(windows)]
 fn crear_enlace(link: &Path, target: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
-    if link.exists() {
-        let _ = std::fs::remove_dir(link);
+    if let Ok(meta) = std::fs::symlink_metadata(link) {
+        // Solo se reemplaza un enlace de directorio (junction/symlink) propio; nunca una carpeta real.
+        if meta.file_type().is_symlink() {
+            let _ = std::fs::remove_dir(link);
+        } else {
+            return Err(format!(
+                "la ruta '{}' ya existe y no es un enlace; la app no borra datos de sesión: elige otro destino",
+                link.display()
+            ));
+        }
     }
     if let Some(p) = link.parent() {
         let _ = std::fs::create_dir_all(p);
@@ -244,15 +231,11 @@ pub fn importar(
     }
     let cfg = app.cfg();
     let dir_destino = cfg.profile_dir(destino);
-    let bajo_datos = dir_destino.starts_with(data_dir().join("profiles"));
     if dir_destino.exists() && dir_destino.read_dir().map(|mut d| d.next().is_some()).unwrap_or(false) {
-        if !bajo_datos {
-            return Err(format!(
-                "el perfil de destino '{}' (carpeta configurada por el usuario) ya existe y no está vacío; vacíalo o usa otro nombre",
-                destino
-            ));
-        }
-        std::fs::remove_dir_all(&dir_destino).map_err(|e| format!("no se pudo limpiar el destino: {e}"))?;
+        return Err(format!(
+            "el perfil de destino '{}' ya existe y no está vacío; la app nunca borra datos de sesión: usa otro nombre de destino",
+            destino
+        ));
     }
     std::fs::create_dir_all(&dir_destino).map_err(|e| e.to_string())?;
     // 1) Local State: la clave de cifrado de cookies del navegador del usuario.
@@ -276,10 +259,11 @@ pub fn importar(
             copiar_dir(&s, &perfil_dest.join(d), 0)?;
         }
     }
-    // 3) Filtro de sesiones por sitios: solo se conservan las cookies de los dominios elegidos.
+    // 3) La copia es completa: no se filtra ni se borra ninguna cookie (regla: nunca borrar datos de sesión).
+    let _ = sitios;
     let cookies = perfil_dest.join("Network").join("Cookies");
-    let (conservadas, total) =
-        contar_y_filtrar_cookies(&cookies, sitios).map_err(|e| format!("cookies: {e}"))?;
+    let total = contar_cookies(&cookies).map_err(|e| format!("cookies: {e}"))?;
+    let conservadas = total;
     // 4) Opcional: asignar el perfil importado a unos sitios.
     if let Some(hosts) = asignar.filter(|a| !a.is_empty()) {
         let mut nuevo = app.cfg();
@@ -300,7 +284,9 @@ pub fn importar(
         "destino": destino,
         "perfil": dir_destino.display().to_string(),
         "cookies_conservadas": conservadas,
-        "cookies_totales": total
+        "cookies_totales": total,
+        "filtrado": false,
+        "nota": "copia completa: no se borran cookies ni se sobrescribe ningun perfil existente"
     }))
 }
 

@@ -81,7 +81,7 @@ en Windows; se puede cambiar con la variable `MBB_DATA_DIR`):
 | `ai_ask` | Pregunta a un chat web (`gemini`, `claude` o `duckai`) en tu navegador, espera la respuesta y la guarda en `out/` |
 | `chrome_real` | Usar el **Chrome real** del usuario (su sesión ya iniciada) mediante la depuración remota oficial de Chrome (`chrome_real: true` en la config); `activar: false` vuelve a los perfiles propios |
 | `sesiones_listar` | Lista las sesiones existentes de Chrome/Edge/Brave del usuario (perfil, nombre, correo) |
-| `sesiones_importar` | Importa una sesión existente (perfil de tu navegador) al perfil de la app con sus cookies/almacenamiento; filtro opcional por sitios y asignación a sitios |
+| `sesiones_importar` | Importa una sesión existente (perfil de tu navegador) al perfil de la app con TODA su sesión; la app nunca borra datos de sesión (no filtra cookies ni sobrescribe perfiles); asignación opcional a sitios |
 | `api_ask` | Pregunta por la **API oficial** (plan de pago / nube): `provider` `gemini` o `anthropic`; clave en `GEMINI_API_KEY` o `ANTHROPIC_API_KEY`; guarda en `out/api/` |
 
 ## Versión web
@@ -126,7 +126,10 @@ muestra los perfiles (nombre y correo) y `sesiones_importar` copia al perfil de 
 (`navegador`, `dir`, `destino`), con sus cookies y almacenamiento. Parámetros opcionales:
 
 - `modo` (por defecto `directo`): `directo` usa tu **perfil real** del navegador (enlace de directorio + `--profile-directory`) con tu sesión ya iniciada, sin copiar cookies; `copia` copia la sesión al perfil de la app y admite filtro por sitios.
-- `sitios` (solo en `copia`): dominios cuyas cookies se conservan (p. ej. `["google.com", "claude.ai"]`); el resto se borran de la copia.
+- `sitios`: se acepta por compatibilidad pero ya no se usa: la copia conserva todas las cookies (regla de producto: la app nunca borra datos de sesión).
+- Si el perfil de destino ya existe y no está vacío, `sesiones_importar` devuelve error en vez de borrarlo; elige otro nombre de destino.
+
+**Regla de producto:** la app nunca borra datos de sesión (cookies, perfiles, almacenamiento): el usuario puede no recordar sus credenciales.
 - `asignar`: hosts que quedan asignados a ese perfil en `site_profiles` (p. ej. `["gemini.google.com", "claude.ai"]`).
 
 En modo `directo` el perfil de origen debe estar cerrado en el navegador mientras lo use la app (Chrome no abre dos instancias de depuración del mismo perfil).
