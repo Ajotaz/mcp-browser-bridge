@@ -1,13 +1,16 @@
 use crate::config::data_dir;
 use argon2::Argon2;
+use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use hmac::{Hmac, Mac};
 use rusqlite::{params, Connection};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::Sha256;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
@@ -17,6 +20,10 @@ pub struct WebState {
     pub db: Arc<Mutex<Connection>>,
     pub checkout_url: Option<String>,
     pub paid_code: Option<String>,
+    pub stripe_secret: Option<String>,
+    pub stripe_price: Option<String>,
+    pub stripe_webhook_secret: Option<String>,
+    pub public_url: String,
 }
 
 fn now() -> i64 {
@@ -238,11 +245,130 @@ async fn api_me(State(st): State<WebState>, headers: HeaderMap) -> Response {
     match user_from_headers(&st, &headers) {
         Some((_, email, plan)) => json_resp(
             StatusCode::OK,
-            json!({"ok": true, "email": email, "plan": plan, "checkout_url": st.checkout_url}),
+            json!({
+                "ok": true,
+                "email": email,
+                "plan": plan,
+                "checkout_url": st.checkout_url,
+                "stripe_enabled": st.stripe_secret.is_some() && st.stripe_price.is_some()
+            }),
             None,
         ),
         None => json_resp(StatusCode::UNAUTHORIZED, json!({"ok": false, "error": "no autenticado"}), None),
     }
+}
+
+fn stripe_firma_ok(payload: &str, header: &str, secret: &str) -> bool {
+    let mut ts: Option<String> = None;
+    let mut firmas: Vec<String> = Vec::new();
+    for parte in header.split(',') {
+        if let Some((k, v)) = parte.trim().split_once('=') {
+            match k {
+                "t" => ts = Some(v.to_string()),
+                "v1" => firmas.push(v.to_string()),
+                _ => {}
+            }
+        }
+    }
+    let Some(t) = ts else {
+        return false;
+    };
+    let firmado = format!("{t}.{payload}");
+    let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(secret.as_bytes()) else {
+        return false;
+    };
+    mac.update(firmado.as_bytes());
+    let esperado = hex(&mac.finalize().into_bytes());
+    firmas.iter().any(|f| f == &esperado)
+}
+
+/// Crea una sesión de Stripe Checkout (suscripción) para el usuario autenticado.
+async fn api_checkout(State(st): State<WebState>, headers: HeaderMap) -> Response {
+    let Some((id, email, plan)) = user_from_headers(&st, &headers) else {
+        return json_resp(StatusCode::UNAUTHORIZED, json!({"ok": false, "error": "no autenticado"}), None);
+    };
+    if plan == "paid" {
+        return json_resp(StatusCode::OK, json!({"ok": true, "already": true, "url": null}), None);
+    }
+    let (Some(secret), Some(price)) = (st.stripe_secret.clone(), st.stripe_price.clone()) else {
+        return json_resp(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"ok": false, "error": "Stripe no está configurado en este servidor"}),
+            None,
+        );
+    };
+    let success = format!("{}/app?pago=ok", st.public_url);
+    let cancel = format!("{}/app", st.public_url);
+    let form = vec![
+        ("mode", "subscription".to_string()),
+        ("line_items[0][price]", price),
+        ("line_items[0][quantity]", "1".to_string()),
+        ("success_url", success),
+        ("cancel_url", cancel),
+        ("client_reference_id", id),
+        ("customer_email", email),
+    ];
+    let cliente = reqwest::Client::new();
+    match cliente
+        .post("https://api.stripe.com/v1/checkout/sessions")
+        .bearer_auth(&secret)
+        .form(&form)
+        .send()
+        .await
+    {
+        Ok(r) => {
+            let status = r.status();
+            let body: Value = r.json().await.unwrap_or(Value::Null);
+            if status.is_success() {
+                if let Some(url) = body.get("url").and_then(|v| v.as_str()) {
+                    return json_resp(StatusCode::OK, json!({"ok": true, "url": url}), None);
+                }
+            }
+            let err = body
+                .get("error")
+                .and_then(|e| e.get("message"))
+                .and_then(|m| m.as_str())
+                .unwrap_or("Stripe rechazó la sesión de pago");
+            json_resp(StatusCode::BAD_GATEWAY, json!({"ok": false, "error": err}), None)
+        }
+        Err(e) => json_resp(
+            StatusCode::BAD_GATEWAY,
+            json!({"ok": false, "error": format!("no se pudo contactar con Stripe: {e}")}),
+            None,
+        ),
+    }
+}
+
+/// Webhook de Stripe: verifica la firma y activa el plan al completarse el pago.
+async fn api_stripe_webhook(State(st): State<WebState>, headers: HeaderMap, body: Bytes) -> Response {
+    let Some(secret) = st.stripe_webhook_secret.clone() else {
+        return json_resp(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"ok": false, "error": "webhook de Stripe no configurado"}),
+            None,
+        );
+    };
+    let firma = headers
+        .get("stripe-signature")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let payload = String::from_utf8_lossy(&body);
+    if !stripe_firma_ok(&payload, firma, &secret) {
+        return json_resp(StatusCode::BAD_REQUEST, json!({"ok": false, "error": "firma de Stripe no válida"}), None);
+    }
+    let evento: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
+    let tipo = evento.get("type").and_then(|v| v.as_str()).unwrap_or("");
+    if tipo == "checkout.session.completed" {
+        if let Some(uid) = evento
+            .pointer("/data/object/client_reference_id")
+            .and_then(|v| v.as_str())
+        {
+            let db = st.db.lock().unwrap();
+            let _ = db.execute("UPDATE users SET plan = 'paid' WHERE id = ?1", params![uid]);
+        }
+        return json_resp(StatusCode::OK, json!({"ok": true}), None);
+    }
+    json_resp(StatusCode::OK, json!({"ok": true, "ignored": true}), None)
 }
 
 async fn api_activate(State(st): State<WebState>, headers: HeaderMap, Json(c): Json<Code>) -> Response {
@@ -274,6 +400,8 @@ pub fn router(st: WebState) -> Router {
         .route("/api/login", post(api_login))
         .route("/api/logout", post(api_logout))
         .route("/api/me", get(api_me))
+        .route("/api/checkout", post(api_checkout))
+        .route("/api/stripe/webhook", post(api_stripe_webhook))
         .route("/api/plan/activate", post(api_activate))
         .with_state(st)
 }
@@ -291,6 +419,10 @@ pub async fn run() -> Result<(), String> {
         db: Arc::new(Mutex::new(conn)),
         checkout_url: std::env::var("MBB_CHECKOUT_URL").ok().filter(|s| !s.is_empty()),
         paid_code: std::env::var("MBB_PAID_CODE").ok().filter(|s| !s.is_empty()),
+        stripe_secret: std::env::var("MBB_STRIPE_SECRET").ok().filter(|s| !s.is_empty()),
+        stripe_price: std::env::var("MBB_STRIPE_PRICE").ok().filter(|s| !s.is_empty()),
+        stripe_webhook_secret: std::env::var("MBB_STRIPE_WEBHOOK_SECRET").ok().filter(|s| !s.is_empty()),
+        public_url: std::env::var("MBB_PUBLIC_URL").unwrap_or_else(|_| format!("http://{addr}")),
     };
     let listener = tokio::net::TcpListener::bind(&addr)
         .await

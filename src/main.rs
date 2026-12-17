@@ -68,6 +68,13 @@ fn main() {
                 .unwrap_or_default()
             );
         }
+        "mcp-config" => {
+            let exe = std::env::current_exe()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| "mcp-browser-bridge".into());
+            let cfg = serde_json::json!({"mcpServers": {"browser": {"command": exe, "args": ["mcp"]}}});
+            println!("{}", serde_json::to_string_pretty(&cfg).unwrap_or_default());
+        }
         _ => iniciar_escritorio(),
     }
 }

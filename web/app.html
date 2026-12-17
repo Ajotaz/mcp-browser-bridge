@@ -26,6 +26,7 @@
     <h3>Plan</h3>
     <p id="planTxt"></p>
     <div id="pago" hidden>
+      <button id="pagar" onclick="pagar()" hidden>Pagar y pasar a pago</button>
       <a id="checkout" class="btn" target="_blank" rel="noopener">Pagar / pasar a pago</a>
       <p><input id="code" placeholder="código de activación"> <button onclick="activar()">Activar</button></p>
     </div>
@@ -53,9 +54,20 @@ async function pintar() {
   if (j.plan === 'paid') { pago.hidden = true; pagoOk.hidden = false; }
   else {
     pago.hidden = false; pagoOk.hidden = true;
-    if (j.checkout_url) { document.getElementById('checkout').href = j.checkout_url; document.getElementById('checkout').style.display = 'inline-block'; }
-    else { document.getElementById('checkout').style.display = 'none'; }
+    const pagar = document.getElementById('pagar');
+    const checkout = document.getElementById('checkout');
+    if (j.stripe_enabled) { pagar.hidden = false; checkout.style.display = 'none'; }
+    else if (j.checkout_url) { pagar.hidden = true; checkout.href = j.checkout_url; checkout.style.display = 'inline-block'; }
+    else { pagar.hidden = true; checkout.style.display = 'none'; }
   }
+}
+async function pagar() {
+  const msg = document.getElementById('msg');
+  msg.textContent = '';
+  const r = await fetch('/api/checkout', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}' });
+  const j = await r.json();
+  if (!r.ok || !j.url) { msg.textContent = j.error || 'No se pudo iniciar el pago'; return; }
+  location.href = j.url;
 }
 async function activar() {
   const msg = document.getElementById('msg');

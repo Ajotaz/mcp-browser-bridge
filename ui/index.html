@@ -12,7 +12,7 @@
   p.lead { color: #aab2c5; margin: 0 0 18px; }
   .card { background: #171a22; border: 1px solid #262b38; border-radius: 14px; padding: 18px; margin: 14px 0; }
   pre { background: #0c0e13; border: 1px solid #1f2430; border-radius: 10px; padding: 14px; overflow: auto; color: #cfe1ff; font-size: 12.5px; }
-  a.btn { display: inline-block; padding: 9px 16px; border-radius: 10px; background: #2f6fed; color: #fff; text-decoration: none; margin: 6px 8px 0 0; }
+  a.btn, button { display: inline-block; padding: 9px 16px; border-radius: 10px; border: 0; background: #2f6fed; color: #fff; text-decoration: none; margin: 6px 8px 0 0; cursor: pointer; font-size: .95rem; }
   ul { color: #aab2c5; }
   code { color: #9ecbff; }
 </style>
@@ -25,9 +25,14 @@
     <p>Configura tu cliente MCP con <code>mcp-browser-bridge mcp</code> y pídele al agente que abra, lea, busque, compare o pregunte en la web con tus cuentas.</p>
     <ul>
       <li>Navegador y perfil/cuenta por sitio: <code>config.json</code> en la carpeta de datos.</li>
-      <li>Herramientas: abrir, leer, clic, escribir, captura y <code>ai_ask</code> (Gemini, Claude, Duck.ai).</li>
+      <li>Herramientas: abrir, leer, clic, escribir, captura, <code>site_search</code>, <code>compare</code> y <code>ai_ask</code> (Gemini, Claude, Duck.ai).</li>
     </ul>
     <a class="btn" href="http://127.0.0.1:8791/" target="_blank" rel="noopener">Abrir panel en el navegador</a>
+  </div>
+  <div class="card">
+    <strong>Configura tu cliente MCP</strong>
+    <pre id="mcpcfg">Cargando…</pre>
+    <button id="copiar" type="button">Copiar configuración</button>
   </div>
   <div class="card">
     <strong>Estado</strong>
@@ -39,6 +44,14 @@ fetch('http://127.0.0.1:8791/api/status')
   .then(function (r) { return r.json(); })
   .then(function (j) { document.getElementById('estado').textContent = JSON.stringify(j, null, 2); })
   .catch(function (e) { document.getElementById('estado').textContent = 'Panel local no disponible: ' + e; });
+fetch('http://127.0.0.1:8791/api/mcp-config')
+  .then(function (r) { return r.json(); })
+  .then(function (j) { document.getElementById('mcpcfg').textContent = j.text || JSON.stringify(j, null, 2); window.__mcpcfg = j.text || ''; })
+  .catch(function (e) { document.getElementById('mcpcfg').textContent = 'Config no disponible: ' + e; });
+document.getElementById('copiar').addEventListener('click', function () {
+  var t = window.__mcpcfg || document.getElementById('mcpcfg').textContent;
+  if (navigator.clipboard) { navigator.clipboard.writeText(t).catch(function () {}); }
+});
 </script>
 </body>
 </html>

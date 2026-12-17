@@ -17,11 +17,14 @@ crea el acceso directo; no hay pasos adicionales.
 ```
 mcp-browser-bridge           app de escritorio (ventana + panel local)
 mcp-browser-bridge mcp       servidor MCP por stdio (para tu cliente MCP)
+mcp-browser-bridge mcp-config  imprime el JSON de configuración MCP con la ruta de este ejecutable
 mcp-browser-bridge web       versión web con login y plan de pago
 mcp-browser-bridge panel     solo el panel local (sin ventana)
 mcp-browser-bridge status    estado y configuración
 mcp-browser-bridge --version
 ```
+
+El panel local muestra la configuración MCP lista para copiar («Configura tu cliente MCP»).
 
 
 Ejemplo de configuración en un cliente MCP:
@@ -78,8 +81,21 @@ en Windows; se puede cambiar con la variable `MBB_DATA_DIR`):
 ## Versión web
 
 `mcp-browser-bridge web` sirve una web con registro/login, sesión por cookie y plan gratuito/de
-pago. Variables: `MBB_WEB_ADDR` (por defecto `127.0.0.1:8090`), `MBB_WEB_DB`, `MBB_CHECKOUT_URL`
-(enlace de pago) y `MBB_PAID_CODE` (código de activación del plan de pago).
+pago. Variables:
+
+| Variable | Para qué |
+|---|---|
+| `MBB_WEB_ADDR` | Dirección de escucha (por defecto `127.0.0.1:8090`) |
+| `MBB_WEB_DB` | Ruta de la base SQLite |
+| `MBB_PUBLIC_URL` | URL pública (para las vueltas de Stripe) |
+| `MBB_STRIPE_SECRET` | Clave secreta de Stripe (`sk_...`) |
+| `MBB_STRIPE_PRICE` | Precio de suscripción de Stripe (`price_...`) |
+| `MBB_STRIPE_WEBHOOK_SECRET` | Secreto del webhook (`whsec_...`); el endpoint es `POST /api/stripe/webhook` |
+| `MBB_CHECKOUT_URL` | Alternativa sin API: enlace de pago |
+| `MBB_PAID_CODE` | Código de activación manual del plan de pago |
+
+Con Stripe configurado, el panel muestra «Pagar y pasar a pago»: crea una sesión de Checkout
+(suscripción) y el webhook `checkout.session.completed` pasa la cuenta a `paid`.
 
 ## Licencia
 

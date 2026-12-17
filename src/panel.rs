@@ -15,7 +15,24 @@ pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/", get(panel_page))
         .route("/api/status", get(api_status))
+        .route("/api/mcp-config", get(api_mcp_config))
         .with_state(app)
+}
+
+fn mcp_config_json() -> serde_json::Value {
+    let exe = std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "mcp-browser-bridge".into());
+    json!({"mcpServers": {"browser": {"command": exe, "args": ["mcp"]}}})
+}
+
+async fn api_mcp_config() -> impl IntoResponse {
+    let cfg = mcp_config_json();
+    let texto = serde_json::to_string_pretty(&cfg).unwrap_or_default();
+    (
+        [(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
+        Json(json!({"ok": true, "config": cfg, "text": texto})),
+    )
 }
 
 async fn panel_page() -> Html<&'static str> {
