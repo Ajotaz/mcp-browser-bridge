@@ -1,5 +1,6 @@
 mod ai;
 mod browser;
+mod charla;
 mod cloud;
 mod config;
 mod mcp;

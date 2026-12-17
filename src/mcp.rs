@@ -1,5 +1,6 @@
 use crate::ai;
 use crate::browser;
+use crate::charla;
 use crate::cloud;
 use crate::sesiones;
 use crate::sites;
@@ -196,6 +197,11 @@ fn tool_defs() -> Value {
         }
         ,
         {
+            "name": "charla_leer",
+            "description": "Lee TODA la conversacion de un chat web (Gemini, Claude o Duck.ai): hace scroll para cargar el historial, extrae los mensajes en orden (usuario/modelo) y los guarda en out/charla/<plataforma>/. Con listar=true devuelve la lista de conversaciones de la barra lateral (titulo + url) para elegir cual leer.",
+            "inputSchema": args(json!({"platform": {"type": "string", "enum": ["gemini", "claude", "duckai"]}, "url": {"type": "string", "description": "URL de la conversacion a leer (opcional; si no, la principal)"}, "listar": {"type": "boolean", "description": "true: listar conversaciones en vez de leer"}, "profile": {"type": "string"}}), vec!["platform"])
+        },
+        {
             "name": "chrome_real",
             "description": "Usar el Chrome real del usuario (sesiones existentes) mediante la depuración remota oficial: activa el ajuste y, si hace falta, el pref de Chrome y lo abre. Con activar=false vuelve a los perfiles propios.",
             "inputSchema": args(json!({"activar": {"type": "boolean"}, "navegador": {"type": "string", "enum": ["chrome", "edge", "brave"]}}), vec![])
@@ -253,6 +259,7 @@ async fn call_tool(app: &App, params: &Value) -> Result<Value, (i64, String)> {
         "api_ask" => tool_api_ask(a).await,
         "sesiones_listar" => Ok(sesiones::listar()),
         "chrome_real" => tool_chrome_real(app, a).await,
+        "charla_leer" => charla::leer(app, &str_arg(a, "platform").unwrap_or_default(), str_arg(a, "url").as_deref(), a.get("listar").and_then(|v| v.as_bool()).unwrap_or(false), str_arg(a, "profile").as_deref()).await,
         "sesiones_importar" => tool_sesiones_importar(app, a),
 
         _ => return Err((-32602, format!("herramienta desconocida: {name}"))),

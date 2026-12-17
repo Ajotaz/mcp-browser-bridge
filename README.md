@@ -82,6 +82,7 @@ en Windows; se puede cambiar con la variable `MBB_DATA_DIR`):
 | `chrome_real` | Usar el **Chrome real** del usuario (su sesión ya iniciada) mediante la depuración remota oficial de Chrome (`chrome_real: true` en la config); `activar: false` vuelve a los perfiles propios |
 | `sesiones_listar` | Lista las sesiones existentes de Chrome/Edge/Brave del usuario (perfil, nombre, correo) |
 | `sesiones_importar` | Importa una sesión existente (perfil de tu navegador) al perfil de la app con TODA su sesión; la app nunca borra datos de sesión (no filtra cookies ni sobrescribe perfiles); asignación opcional a sitios |
+| `charla_leer` | Lee **toda la conversación** de un chat web (Gemini/Claude/Duck.ai): hace scroll para cargar el historial, devuelve los mensajes en orden (usuario/modelo) y guarda `transcript.md` en `out/charla/<plataforma>/`. Con `listar: true` devuelve las conversaciones de la barra lateral (título + URL) |
 | `api_ask` | Pregunta por la **API oficial** (plan de pago / nube): `provider` `gemini` o `anthropic`; clave en `GEMINI_API_KEY` o `ANTHROPIC_API_KEY`; guarda en `out/api/` |
 
 ## Versión web
