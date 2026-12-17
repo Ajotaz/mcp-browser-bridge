@@ -1,3 +1,4 @@
+mod ai;
 mod browser;
 mod config;
 mod mcp;

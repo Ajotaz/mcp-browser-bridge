@@ -307,6 +307,11 @@ async fn eval(port: u16, expression: &str) -> Result<Value, String> {
         .unwrap_or(Value::Null))
 }
 
+/// Evalúa una expresión JS en la página activa y devuelve su valor.
+pub async fn eval_value(port: u16, expression: &str) -> Result<Value, String> {
+    eval(port, expression).await
+}
+
 fn js_string(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string())
 }

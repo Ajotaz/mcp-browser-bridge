@@ -1,3 +1,4 @@
+use crate::ai;
 use crate::browser;
 use crate::config::{data_dir, host_of, Config};
 use crate::App;
@@ -128,6 +129,19 @@ fn tool_defs() -> Value {
             "name": "browser_screenshot",
             "description": "Captura la página activa en PNG y devuelve la ruta del fichero.",
             "inputSchema": args(json!({"profile": {"type": "string"}}), vec![])
+        },
+        {
+            "name": "ai_ask",
+            "description": "Pregunta a un chat web (gemini, claude o duckai) en tu navegador con tu cuenta, espera la respuesta y la guarda en disco.",
+            "inputSchema": args(
+                json!({
+                    "platform": {"type": "string", "enum": ["gemini", "claude", "duckai"]},
+                    "prompt": {"type": "string"},
+                    "profile": {"type": "string", "description": "Perfil/cuenta (opcional; si falta, el asignado al sitio o el por defecto)"},
+                    "timeout_s": {"type": "integer", "description": "Segundos máximos de espera (por defecto 120)"}
+                }),
+                vec!["platform", "prompt"]
+            )
         }
     ])
 }
@@ -155,6 +169,7 @@ async fn call_tool(app: &App, params: &Value) -> Result<Value, (i64, String)> {
         "browser_click" => tool_click(app, a).await,
         "browser_type" => tool_type(app, a).await,
         "browser_screenshot" => tool_screenshot(app, a).await,
+        "ai_ask" => tool_ai_ask(app, a).await,
         _ => return Err((-32602, format!("herramienta desconocida: {name}"))),
     };
     Ok(match result {
@@ -254,4 +269,11 @@ async fn tool_screenshot(app: &App, a: &Value) -> Result<Value, String> {
     let port = browser::active_port(app, str_arg(a, "profile").as_deref()).await?;
     let path = browser::screenshot(port).await?;
     Ok(json!({"ok": true, "path": path.display().to_string()}))
+}
+
+async fn tool_ai_ask(app: &App, a: &Value) -> Result<Value, String> {
+    let platform = str_arg(a, "platform").ok_or("falta 'platform'")?;
+    let prompt = str_arg(a, "prompt").ok_or("falta 'prompt'")?;
+    let timeout_s = a.get("timeout_s").and_then(|v| v.as_u64()).unwrap_or(120);
+    ai::ask(app, &platform, &prompt, str_arg(a, "profile").as_deref(), timeout_s).await
 }
