@@ -1,6 +1,6 @@
 [package]
 name = "mcp-browser-bridge"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 description = "Turns your own browser and your own accounts into an MCP tool."
 license-file = "LICENSE"

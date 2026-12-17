@@ -48,7 +48,7 @@ fn plat(id: &str) -> Option<Plat> {
     }
 }
 
-const NOISE: &str = r#"["[class*='sr-only']","[data-response-heading]","[id^='heading-']","[data-message-actions]","[data-streamdown='code-block-header']","[data-streamdown='code-block-actions']"]"#;
+const NOISE: &str = r#"["[class*='sr-only']","[class*='visually-hidden']","[class*='screen-reader']","[data-response-heading]","[id^='heading-']","[data-message-actions]","[data-streamdown='code-block-header']","[data-streamdown='code-block-actions']"]"#;
 
 fn estado_js(p: &Plat) -> String {
     format!(
@@ -76,7 +76,7 @@ fn enviar_js(p: &Plat) -> String {
 
 fn respuesta_js(p: &Plat) -> String {
     format!(
-        r#"(function(){{var sels={resp};var cnt=0;for(var i=0;i<sels.length;i++){{var c=document.querySelectorAll(sels[i]).length;if(c>cnt)cnt=c;}}var resp=null;for(var i=0;i<sels.length;i++){{var ns=document.querySelectorAll(sels[i]);if(ns.length){{resp=ns[ns.length-1];break;}}}}var ss={stop};var hasStop=false;for(var i=0;i<ss.length;i++){{var ns=document.querySelectorAll(ss[i]);for(var j=0;j<ns.length;j++){{var n=ns[j];var r=n.getBoundingClientRect();var st=getComputedStyle(n);if(r.width>0&&r.height>0&&st.visibility!=='hidden'&&st.display!=='none'&&!n.disabled){{hasStop=true;break;}}}}if(hasStop)break;}}var txt='';if(resp){{var c=resp.cloneNode(true);var ns={noise};for(var i=0;i<ns.length;i++){{c.querySelectorAll(ns[i]).forEach(function(x){{x.remove();}});}}c.querySelectorAll('code').forEach(function(cd){{var sp=cd.querySelectorAll('span.block');if(sp.length>1){{var t='';sp.forEach(function(s){{t+=s.innerText+'\n';}});cd.textContent=t.replace(/\n$/,'');}}}});txt=(c.innerText||'').trim();}}return JSON.stringify({{responses:cnt,hasStop:hasStop,text:txt}});}})()"#,
+        r#"(function(){{var sels={resp};var cnt=0;for(var i=0;i<sels.length;i++){{var c=document.querySelectorAll(sels[i]).length;if(c>cnt)cnt=c;}}var resp=null;for(var i=0;i<sels.length;i++){{var ns=document.querySelectorAll(sels[i]);if(ns.length){{resp=ns[ns.length-1];break;}}}}var ss={stop};var hasStop=false;for(var i=0;i<ss.length;i++){{var ns=document.querySelectorAll(ss[i]);for(var j=0;j<ns.length;j++){{var n=ns[j];var r=n.getBoundingClientRect();var st=getComputedStyle(n);if(r.width>0&&r.height>0&&st.visibility!=='hidden'&&st.display!=='none'&&!n.disabled){{hasStop=true;break;}}}}if(hasStop)break;}}var txt='';if(resp){{var c=resp.cloneNode(true);var ns={noise};for(var i=0;i<ns.length;i++){{c.querySelectorAll(ns[i]).forEach(function(x){{x.remove();}});}}c.querySelectorAll('code').forEach(function(cd){{var sp=cd.querySelectorAll('span.block');if(sp.length>1){{var t='';sp.forEach(function(s){{t+=s.innerText+'\n';}});cd.textContent=t.replace(/\n$/,'');}}}});var host=document.createElement('div');host.style.cssText='position:absolute;left:-10000px;top:0;width:1000px;overflow:hidden;opacity:0;pointer-events:none';host.appendChild(c);document.body.appendChild(host);txt=(host.innerText||'').trim();host.remove();}}return JSON.stringify({{responses:cnt,hasStop:hasStop,text:txt}});}})()"#,
         resp = p.resp,
         stop = p.stop,
         noise = NOISE

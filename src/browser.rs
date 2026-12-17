@@ -166,6 +166,39 @@ pub async fn port_alive(port: u16) -> bool {
     http_get(port, "/json/version").await.is_ok()
 }
 
+fn puertos_path() -> std::path::PathBuf {
+    data_dir().join("ports.json")
+}
+
+fn leer_puertos() -> std::collections::HashMap<String, u16> {
+    std::fs::read_to_string(puertos_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn guardar_puerto(profile: &str, port: u16) {
+    let mut m = leer_puertos();
+    m.insert(profile.to_string(), port);
+    let ruta = puertos_path();
+    if let Some(dir) = ruta.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(s) = serde_json::to_string_pretty(&m) {
+        let _ = std::fs::write(&ruta, s);
+    }
+}
+
+/// Puerto de un Chrome ya abierto para ese perfil (de una ejecución anterior de la app).
+async fn puerto_guardado_vivo(profile: &str) -> Option<u16> {
+    let port = leer_puertos().get(profile).copied()?;
+    if port_alive(port).await {
+        Some(port)
+    } else {
+        None
+    }
+}
+
 /// Arranca el navegador con el perfil indicado (si no está ya abierto con depuración).
 pub async fn ensure_browser(app: &App, profile: &str) -> Result<u16, String> {
     {
@@ -180,6 +213,11 @@ pub async fn ensure_browser(app: &App, profile: &str) -> Result<u16, String> {
                 return Ok(port);
             }
         }
+    }
+    if let Some(port) = puerto_guardado_vivo(profile).await {
+        app.launcher.lock().await.insert(profile.to_string(), port);
+        app.active.lock().await.replace((profile.to_string(), port));
+        return Ok(port);
     }
     let exe = resolve_exe(&app.cfg())?;
     let dir = app.cfg().profile_dir(profile);
@@ -203,6 +241,7 @@ pub async fn ensure_browser(app: &App, profile: &str) -> Result<u16, String> {
         .map_err(|e| format!("no se pudo abrir el navegador: {e}"))?;
     for _ in 0..80 {
         if port_alive(port).await {
+            guardar_puerto(profile, port);
             app.launcher.lock().await.insert(profile.to_string(), port);
             app.active
                 .lock()
