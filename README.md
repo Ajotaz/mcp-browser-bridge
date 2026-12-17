@@ -159,3 +159,12 @@ las sesiones.
 2. **No hay que pulsar nada**: la app pulsa automáticamente **«Permitir»** en el aviso «¿Permitir depuración remota?» de Chrome (UI Automation de Windows). En otros sistemas el aviso se pulsa a mano.
 3. Mientras la app de escritorio siga abierta mantiene una **conexión testigo**, así que reiniciar el cliente MCP ya no vuelve a preguntar. Si Chrome se reinicia, la app vuelve a lanzarlo y a aceptar el aviso sola.
 4. Si se prefiere cero avisos también en otros sistemas: usar un perfil propio de la app (iniciar sesión una vez en ese perfil) o una extensión.
+
+## Segundo plano e interfaz
+
+La app de escritorio (o el modo `mcp`) es lo que usa el agente; la app de escritorio **sigue en
+segundo plano** cuando se cierra la ventana: se oculta a la bandeja del sistema (icono con menú
+«Mostrar interfaz» / «Salir»), y mientras tanto mantiene la conexión testigo con Chrome y el panel
+local en `http://127.0.0.1:8791/`. El usuario puede ver la interfaz en cualquier momento desde la
+ventana (icono de bandeja) o desde el panel en el navegador, que incluye la tarjeta **«Actividad del
+agente»** con las últimas llamadas MCP registradas (`activity.log` en la carpeta de datos).

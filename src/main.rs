@@ -1,3 +1,4 @@
+mod activity;
 mod ai;
 mod browser;
 mod charla;
@@ -123,7 +124,61 @@ fn iniciar_escritorio() {
         });
     });
     std::thread::sleep(std::time::Duration::from_millis(300));
-    if let Err(e) = tauri::Builder::default().run(tauri::generate_context!()) {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    use tauri::Manager;
+
+    let resultado = tauri::Builder::default()
+        .setup(|app| {
+            let mostrar = MenuItem::with_id(app, "mostrar", "Mostrar interfaz", true, None::<&str>)?;
+            let salir = MenuItem::with_id(app, "salir", "Salir", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&mostrar, &salir])?;
+            let mut tray = TrayIconBuilder::new()
+                .tooltip("MCP Browser Bridge (en segundo plano)")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "mostrar" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.unminimize();
+                            let _ = w.set_focus();
+                        }
+                    }
+                    "salir" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let app = tray.app_handle();
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.unminimize();
+                            let _ = w.set_focus();
+                        }
+                    }
+                });
+            if let Some(icono) = app.default_window_icon() {
+                tray = tray.icon(icono.clone());
+            }
+            let _ = tray.build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Cerrar la ventana la oculta a la bandeja; la app sigue en segundo plano (testigo + panel)
+            // para que el agente la use. El usuario la recupera desde el icono de bandeja o el panel web.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .run(tauri::generate_context!());
+    if let Err(e) = resultado {
         eprintln!("error de la ventana: {e}");
         std::process::exit(1);
     }

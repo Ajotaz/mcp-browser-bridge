@@ -1,6 +1,6 @@
 [package]
 name = "mcp-browser-bridge"
-version = "0.1.13"
+version = "0.1.14"
 edition = "2021"
 description = "Turns your own browser and your own accounts into an MCP tool."
 license-file = "LICENSE"
@@ -23,7 +23,7 @@ argon2 = "0.6"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 hmac = "0.12"
 sha2 = "0.10"
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

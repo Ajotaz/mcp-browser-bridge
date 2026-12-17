@@ -1,3 +1,4 @@
+use crate::activity;
 use crate::browser;
 use crate::config::{data_dir, Config};
 use crate::App;
@@ -22,6 +23,7 @@ pub fn router(app: Arc<App>) -> Router {
             get(api_get_config).post(api_post_config).options(cors_preflight),
         )
         .route("/api/sesiones", get(api_sesiones))
+        .route("/api/actividad", get(api_actividad))
         .route(
             "/api/sesiones/importar",
             post(api_sesiones_importar).options(cors_preflight),
@@ -52,6 +54,13 @@ async fn cors_preflight() -> Response {
 
 async fn api_sesiones() -> Response {
     cors_json(StatusCode::OK, sesiones::listar())
+}
+
+async fn api_actividad() -> Response {
+    cors_json(
+        StatusCode::OK,
+        json!({"ok": true, "actividad": activity::leer(60)}),
+    )
 }
 
 async fn api_chrome_real_get(State(app): State<Arc<App>>) -> Response {

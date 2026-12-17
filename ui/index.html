@@ -62,6 +62,11 @@
     <button id="copiar" type="button">Copiar configuración</button>
   </div>
   <div class="card">
+    <strong>Actividad del agente</strong>
+    <p style="color:#aab2c5;font-size:13px">Últimas llamadas MCP registradas (se actualiza solo). La app sigue en segundo plano aunque cierres esta ventana (icono en la bandeja del sistema).</p>
+    <pre id="actividad" style="max-height:220px;overflow:auto">Cargando…</pre>
+  </div>
+  <div class="card">
     <strong>Estado</strong>
     <pre id="estado">Cargando…</pre>
   </div>
@@ -139,6 +144,22 @@ document.getElementById('importar').addEventListener('click', function () {
     msg.textContent = j.ok ? (j.modo === 'directo' ? ('Perfil real enlazado como ' + j.destino + '. Cierra Chrome si estaba abierto y usa el perfil desde la app.') : ('Importada: ' + j.cookies_conservadas + '/' + j.cookies_totales + ' cookies en el perfil ' + j.destino + '.')) : ('Error: ' + (j.error || 'no se pudo importar'));
   }).catch(function (e) { msg.textContent = 'Error de red: ' + e; });
 });
+function cargarActividad() {
+  fetch('http://127.0.0.1:8791/api/actividad')
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      var a = j.actividad || [];
+      if (!a.length) { document.getElementById('actividad').textContent = '(sin actividad)'; return; }
+      document.getElementById('actividad').textContent = a.slice().reverse().map(function (x) {
+        var d = new Date(x.ms);
+        var hh = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) + ':' + ('0' + d.getSeconds()).slice(-2);
+        return hh + '  ' + (x.ok ? 'OK ' : 'ERR') + '  ' + x.tool + (x.detalle ? '  ' + x.detalle : '');
+      }).join('\n');
+    })
+    .catch(function (e) { document.getElementById('actividad').textContent = 'No disponible: ' + e; });
+}
+cargarActividad();
+setInterval(cargarActividad, 2000);
 </script>
 </body>
 </html>

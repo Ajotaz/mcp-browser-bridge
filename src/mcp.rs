@@ -1,3 +1,4 @@
+use crate::activity;
 use crate::ai;
 use crate::browser;
 use crate::charla;
@@ -264,6 +265,18 @@ async fn call_tool(app: &App, params: &Value) -> Result<Value, (i64, String)> {
 
         _ => return Err((-32602, format!("herramienta desconocida: {name}"))),
     };
+    let detalle = match &result {
+        Ok(v) => {
+            let saved = v.get("saved").and_then(|x| x.as_str()).unwrap_or("");
+            if saved.is_empty() {
+                String::new()
+            } else {
+                format!("guardado {saved}")
+            }
+        }
+        Err(e) => e.clone(),
+    };
+    activity::registrar(name, result.is_ok(), &detalle);
     Ok(match result {
         Ok(v) => tool_text(v, false),
         Err(e) => tool_text(json!({"ok": false, "error": e}), true),
