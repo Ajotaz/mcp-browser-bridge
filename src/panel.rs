@@ -26,6 +26,10 @@ pub fn router(app: Arc<App>) -> Router {
             "/api/sesiones/importar",
             post(api_sesiones_importar).options(cors_preflight),
         )
+        .route(
+            "/api/chrome-real",
+            get(api_chrome_real_get).post(api_chrome_real_post).options(cors_preflight),
+        )
         .with_state(app)
 }
 
@@ -48,6 +52,47 @@ async fn cors_preflight() -> Response {
 
 async fn api_sesiones() -> Response {
     cors_json(StatusCode::OK, sesiones::listar())
+}
+
+async fn api_chrome_real_get(State(app): State<Arc<App>>) -> Response {
+    let cfg = app.cfg();
+    let real = browser::detectar_real().await;
+    cors_json(
+        StatusCode::OK,
+        json!({
+            "ok": true,
+            "chrome_real": cfg.chrome_real,
+            "conectado": real.is_some(),
+            "navegador": real.as_ref().map(|(n, _)| n.clone()),
+            "endpoint": real.as_ref().map(|(_, w)| w.clone())
+        }),
+    )
+}
+
+async fn api_chrome_real_post(
+    State(app): State<Arc<App>>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let activar = body.get("activar").and_then(|v| v.as_bool()).unwrap_or(true);
+    let navegador = body
+        .get("navegador")
+        .and_then(|v| v.as_str())
+        .unwrap_or("chrome")
+        .to_string();
+    let mut cfg = app.cfg();
+    cfg.chrome_real = activar;
+    cfg.save();
+    *app.cfg.write().unwrap() = cfg;
+    if !activar {
+        return cors_json(StatusCode::OK, json!({"ok": true, "chrome_real": false}));
+    }
+    match sesiones::activar_depuracion(&navegador).await {
+        Ok(v) => cors_json(
+            StatusCode::OK,
+            json!({"ok": v["ok"].as_bool().unwrap_or(false), "chrome_real": true, "detalle": v}),
+        ),
+        Err(e) => cors_json(StatusCode::BAD_REQUEST, json!({"ok": false, "error": e})),
+    }
 }
 
 async fn api_sesiones_importar(
@@ -157,7 +202,8 @@ async fn api_status(State(app): State<Arc<App>>) -> impl IntoResponse {
         "browser_exe": exe.map(|p| p.display().to_string()),
         "default_profile": cfg.default_profile,
         "profiles": cfg.known_profiles(),
-        "site_profiles": cfg.site_profiles
+        "site_profiles": cfg.site_profiles,
+        "chrome_real": cfg.chrome_real
     });
     ([(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")], Json(body))
 }

@@ -30,7 +30,7 @@ fn percent_encode(s: &str) -> String {
 /// Selectores CSS conocidos por sitio (pueden cambiar; si no casan se usan JSON-LD y meta tags).
 fn css_sitio(site: &str) -> Value {
     match site.to_ascii_lowercase().as_str() {
-        "ebay" => json!({"item": "li.s-card", "title": ".s-card__title", "price": ".s-card__price", "link": "a.s-card__link", "image": "img.s-card__image"}),
+        "ebay" => json!({"item": "li.su-item-card, li.s-item-card", "title": "a.su-item-card__title", "price": ".su-item-card__price", "link": "a.su-item-card__title", "image": "img"}),
         "amazon" => json!({"item": "div[data-asin]", "title": "h2 span", "price": ".a-price .a-offscreen", "link": "h2 a", "image": "img.s-image"}),
         _ => json!({"item": "", "title": "", "price": "", "link": "", "image": ""}),
     }
@@ -276,9 +276,35 @@ pub async fn site_search(
     let cdp = browser::ensure_browser(app, &profile).await?;
     browser::navigate(&cdp, &url).await?;
     let css = css_sitio(&site_id);
+    // Los listados de resultados se pintan por JS: esperar a que aparezcan las tarjetas.
+    if let Some(sel) = css.get("item").and_then(|v| v.as_str()) {
+        let count_js = format!(
+            "document.querySelectorAll({}).length",
+            serde_json::to_string(sel).unwrap_or_default()
+        );
+        for _ in 0..30 {
+            let n = browser::eval_value(&cdp, &count_js)
+                .await
+                .ok()
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            if n > 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
+    }
     let raw = browser::eval_value(&cdp, &extraccion_js(&css)).await?;
     let page: Value = serde_json::from_str(raw.as_str().unwrap_or("{}")).map_err(|e| e.to_string())?;
     let (page, items, reto) = extraer(&url, &page, &site_id);
+    // Quitar la tarjeta marcador "Shop on eBay" (no es un producto).
+    let items: Vec<Value> = items
+        .into_iter()
+        .filter(|it| {
+            let t = it.get("title").and_then(|x| x.as_str()).unwrap_or("").trim().to_lowercase();
+            !t.is_empty() && t != "shop on ebay"
+        })
+        .collect();
     if reto {
         return Err(format!(
             "el sitio bloqueó la petición con una verificación (reto anti-bot) en el perfil '{profile}'. Abre el sitio con ese perfil, inicia sesión y supera la verificación; luego reintenta."

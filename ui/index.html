@@ -43,6 +43,13 @@
     <span id="sesionMsg" style="margin-left:10px;font-size:13px"></span>
   </div>
   <div class="card">
+    <strong>Chrome real (sesiones existentes)</strong>
+    <p style="color:#aab2c5;font-size:13px">Usa tu Chrome con tus sesiones ya iniciadas mediante la depuración remota oficial (sin extensión). La app pulsa «Permitir» sola en Windows y mantiene la conexión mientras esté abierta.</p>
+    <label style="font-size:13px"><input type="checkbox" id="chromeReal"> Usar mi Chrome real</label>
+    <button id="chromeRealBtn" type="button">Aplicar</button>
+    <span id="chromeRealMsg" style="margin-left:10px;font-size:13px"></span>
+  </div>
+  <div class="card">
     <strong>Configuración (config.json)</strong>
     <p style="color:#aab2c5;font-size:13px">Navegador, perfil por defecto, perfiles/cuentas y perfil por sitio. Se guarda en <code>config.json</code>; los cambios se aplican al guardar.</p>
     <textarea id="cfg" spellcheck="false" style="width:100%;box-sizing:border-box;height:190px;background:#0c0e13;color:#cfe1ff;border:1px solid #1f2430;border-radius:10px;padding:10px;font-family:Consolas,monospace;font-size:12px"></textarea>
@@ -99,6 +106,25 @@ fetch('http://127.0.0.1:8791/api/sesiones')
     });
   })
   .catch(function (e) { document.getElementById('sesionMsg').textContent = 'No se pudieron listar sesiones: ' + e; });
+function pintarChromeReal(j) {
+  document.getElementById('chromeReal').checked = !!j.chrome_real;
+  document.getElementById('chromeRealMsg').textContent = j.chrome_real ? (j.conectado ? ('Activo con ' + (j.navegador || 'navegador') + ' real.') : 'Activo; abre Chrome o aplica para lanzarlo.') : 'Desactivado (perfiles propios).';
+}
+fetch('http://127.0.0.1:8791/api/chrome-real')
+  .then(function (r) { return r.json(); })
+  .then(pintarChromeReal)
+  .catch(function (e) { document.getElementById('chromeRealMsg').textContent = 'No disponible: ' + e; });
+document.getElementById('chromeRealBtn').addEventListener('click', function () {
+  var msg = document.getElementById('chromeRealMsg');
+  msg.textContent = 'Aplicando…';
+  fetch('http://127.0.0.1:8791/api/chrome-real', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activar: document.getElementById('chromeReal').checked }) })
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      if (j.ok || j.chrome_real === false) { msg.textContent = j.chrome_real ? (j.detalle && j.detalle.endpoint ? 'Chrome real listo.' : (j.detalle && j.detalle.nota ? j.detalle.nota : 'Activado.')) : 'Desactivado.'; }
+      else { msg.textContent = 'Error: ' + ((j.detalle && j.detalle.nota) || j.error || 'no se pudo activar'); }
+    })
+    .catch(function (e) { msg.textContent = 'Error de red: ' + e; });
+});
 document.getElementById('importar').addEventListener('click', function () {
   var msg = document.getElementById('sesionMsg');
   var v = document.getElementById('sesionSel').value || 'chrome|Default';
