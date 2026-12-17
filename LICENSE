@@ -1,0 +1,43 @@
+LICENCIA COMERCIAL PROPIETARIA — «MCP Browser Bridge»
+Versión 1.0 · 2026-12-17
+
+Copyright (c) 2026 Ajotaz. Todos los derechos reservados.
+
+Este es un acuerdo de licencia de uso («Licencia») entre el Licenciante —**Ajotaz**, titular de
+los derechos de autor del Software— y el Licenciado. El «Software» es el repositorio
+«MCP Browser Bridge» (aplicación de escritorio en Rust, servidor MCP, versión web, herramientas y
+recursos asociados), en código fuente o empaquetado.
+
+1. CONCESIÓN. El Licenciante concede al Licenciado una licencia personal, no exclusiva, no
+   transferible, revocable y limitada para usar el Software en su propio equipo y para fines
+   propios o internos de su actividad. Si el Licenciado ha comprado una licencia comercial, el
+   alcance (puestos, actualizaciones y soporte) es el de su pedido.
+
+2. RESTRICCIONES. Salvo autorización escrita del Licenciante, el Licenciado no puede: (a) vender,
+   revender, alquilar, sublicenciar ni distribuir el Software ni una versión modificada; (b)
+   ofrecerlo como servicio (SaaS) a terceros; (c) integrarlo en un producto propio que se
+   comercialice; (d) quitar o alterar avisos de copyright, licencia o de terceros; (e) usarlo para
+   eludir límites, controles de acceso o medidas técnicas de plataformas de terceros.
+
+3. TERCEROS. El Software automatiza interfaces web de terceros (entre otras, chats y comercios
+   electrónicos) usando el navegador y las cuentas del propio usuario. No está afiliado ni
+   patrocinado por esas empresas, y sus nombres y marcas son de sus titulares. El Licenciado es
+   responsable de cumplir los Términos de uso de las plataformas que visite con el Software.
+
+4. DATOS. El Software usa el navegador y los perfiles del propio Licenciado y guarda los
+   resultados localmente (o en el servidor web que el propio Licenciado despliegue). El
+   Licenciante no recibe datos del Licenciado por el uso local.
+
+5. GARANTÍA Y RESPONSABILIDAD. EL SOFTWARE SE ENTREGA «TAL CUAL», SIN GARANTÍAS DE NINGÚN TIPO,
+   EXPRESAS O IMPLÍCITAS. EN LA MÁXIMA MEDIDA QUE PERMITA LA LEY, EL LICENCIANTE NO SERÁ RESPONSABLE
+   DE DAÑOS DIRECTOS, INDIRECTOS, INCIDENTALES O CONSECUENTES DERIVADOS DEL USO DEL SOFTWARE,
+   INCLUIDOS BLOQUEOS O BAJAS DE CUENTA EN PLATAFORMAS DE TERCEROS.
+
+6. DURACIÓN Y TERMINACIÓN. La Licencia rige mientras el Licenciado cumpla estos términos. El
+   incumplimiento la termina y obliga a cesar el uso y destruir las copias.
+
+7. LEY APLICABLE. La Licencia se rige por la legislación aplicable en el domicilio del Licenciante,
+   sin perjuicio de normas imperativas del país del Licenciado.
+
+Este texto es un borrador de producto y no constituye asesoría legal; antes de comercializarlo
+debe revisarlo un profesional.

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panel · MCP Browser Bridge</title>
+<style>
+  body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 0; background: #0f1115; color: #e8eaf0; }
+  main { max-width: 720px; margin: 48px auto; padding: 0 20px; }
+  .card { background: #171a22; border: 1px solid #262b38; border-radius: 14px; padding: 20px; margin: 16px 0; }
+  button, a.btn { padding: 10px 16px; border-radius: 10px; border: 0; background: #2f6fed; color: #fff; font-size: .95rem; cursor: pointer; text-decoration: none; display: inline-block; margin: 6px 6px 0 0; }
+  a.btn.alt { background: #2a3142; }
+  input { padding: 10px 12px; border-radius: 9px; border: 1px solid #2a3142; background: #0f1115; color: #e8eaf0; }
+  .ok { color: #7ee2a8; } .err { color: #ff8a8a; }
+  @media (prefers-color-scheme: light) { body { background: #f6f7fb; color: #1a1d26; } .card { background: #fff; border-color: #e3e7f0; } input { background: #fff; color: #1a1d26; } }
+</style>
+</head>
+<body>
+<main>
+  <h2>MCP Browser Bridge</h2>
+  <div class="card">
+    <p id="sesion">Cargando…</p>
+    <button onclick="salir()">Cerrar sesión</button>
+  </div>
+  <div class="card" id="planCard" hidden>
+    <h3>Plan</h3>
+    <p id="planTxt"></p>
+    <div id="pago" hidden>
+      <a id="checkout" class="btn" target="_blank" rel="noopener">Pagar / pasar a pago</a>
+      <p><input id="code" placeholder="código de activación"> <button onclick="activar()">Activar</button></p>
+    </div>
+    <div id="pagoOk" hidden>
+      <p class="ok">Plan de pago activo. Gracias.</p>
+    </div>
+    <p id="msg"></p>
+  </div>
+</main>
+<script>
+async function me() {
+  const r = await fetch('/api/me');
+  if (r.status === 401) { location.href = '/login'; return null; }
+  return r.json();
+}
+async function pintar() {
+  const j = await me();
+  if (!j) return;
+  document.getElementById('sesion').textContent = 'Sesión: ' + j.email;
+  const card = document.getElementById('planCard');
+  card.hidden = false;
+  document.getElementById('planTxt').textContent = 'Plan actual: ' + j.plan;
+  const pago = document.getElementById('pago');
+  const pagoOk = document.getElementById('pagoOk');
+  if (j.plan === 'paid') { pago.hidden = true; pagoOk.hidden = false; }
+  else {
+    pago.hidden = false; pagoOk.hidden = true;
+    if (j.checkout_url) { document.getElementById('checkout').href = j.checkout_url; document.getElementById('checkout').style.display = 'inline-block'; }
+    else { document.getElementById('checkout').style.display = 'none'; }
+  }
+}
+async function activar() {
+  const msg = document.getElementById('msg');
+  msg.textContent = '';
+  const r = await fetch('/api/plan/activate', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ code: document.getElementById('code').value }) });
+  const j = await r.json();
+  if (!r.ok) { msg.textContent = j.error || 'No se pudo activar'; return; }
+  await pintar();
+}
+async function salir() {
+  await fetch('/api/logout', { method: 'POST' });
+  location.href = '/';
+}
+pintar();
+</script>
+</body>
+</html>

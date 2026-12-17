@@ -1,0 +1,257 @@
+use crate::browser;
+use crate::config::{data_dir, host_of, Config};
+use crate::App;
+use crate::VERSION;
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+pub async fn run(app: App) {
+    let mut reader = BufReader::new(tokio::io::stdin());
+    let mut out = tokio::io::stdout();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line).await {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("mcp: error de entrada: {e}");
+                break;
+            }
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let req: Value = match serde_json::from_str(trimmed) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        if let Some(resp) = handle(&app, &req).await {
+            let mut s = serde_json::to_string(&resp).unwrap_or_default();
+            s.push('\n');
+            if out.write_all(s.as_bytes()).await.is_err() {
+                break;
+            }
+            let _ = out.flush().await;
+        }
+    }
+}
+
+async fn handle(app: &App, req: &Value) -> Option<Value> {
+    let method = req.get("method").and_then(|m| m.as_str()).unwrap_or("");
+    if method.starts_with("notifications/") {
+        return None;
+    }
+    let id = req.get("id").cloned();
+    let result: Result<Value, (i64, String)> = match method {
+        "initialize" => Ok(json!({
+            "protocolVersion": "2024-11-05",
+            "capabilities": { "tools": {} },
+            "serverInfo": { "name": "mcp-browser-bridge", "version": VERSION }
+        })),
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({ "tools": tool_defs() })),
+        "tools/call" => call_tool(app, &req.get("params").cloned().unwrap_or(Value::Null)).await,
+        _ => Err((-32601, format!("método no encontrado: {method}"))),
+    };
+    let id = id?;
+    Some(match result {
+        Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
+        Err((code, msg)) => json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": msg}}),
+    })
+}
+
+fn tool_defs() -> Value {
+    let args = |props: Value, req: Vec<&str>| -> Value {
+        json!({"type": "object", "properties": props, "required": req})
+    };
+    json!([
+        {
+            "name": "browser_status",
+            "description": "Estado de la app: navegador configurado, ruta de datos, perfiles/cuentas y pestañas abiertas.",
+            "inputSchema": args(json!({}), vec![])
+        },
+        {
+            "name": "browser_profiles",
+            "description": "Lista los perfiles (cuentas) configurados y a qué sitios está asignado cada uno.",
+            "inputSchema": args(json!({}), vec![])
+        },
+        {
+            "name": "browser_open",
+            "description": "Abre una URL en el navegador configurado con el perfil/cuenta elegido (o el asignado al sitio) y devuelve el texto de la página.",
+            "inputSchema": args(
+                json!({
+                    "url": {"type": "string", "description": "URL a abrir (http/https)"},
+                    "profile": {"type": "string", "description": "Perfil/cuenta (opcional; si falta, se usa el asignado al sitio o el por defecto)"},
+                    "max_chars": {"type": "integer", "description": "Máximo de caracteres a devolver"}
+                }),
+                vec!["url"]
+            )
+        },
+        {
+            "name": "browser_read",
+            "description": "Devuelve URL, título y texto visible de la página activa.",
+            "inputSchema": args(
+                json!({
+                    "profile": {"type": "string"},
+                    "max_chars": {"type": "integer"}
+                }),
+                vec![]
+            )
+        },
+        {
+            "name": "browser_click",
+            "description": "Hace clic en el primer elemento que coincida con un selector CSS de la página activa.",
+            "inputSchema": args(
+                json!({
+                    "selector": {"type": "string"},
+                    "profile": {"type": "string"}
+                }),
+                vec!["selector"]
+            )
+        },
+        {
+            "name": "browser_type",
+            "description": "Escribe texto en un campo (input, textarea o contenteditable) de la página activa.",
+            "inputSchema": args(
+                json!({
+                    "selector": {"type": "string"},
+                    "text": {"type": "string"},
+                    "clear": {"type": "boolean", "description": "Vaciar el campo antes de escribir"},
+                    "profile": {"type": "string"}
+                }),
+                vec!["selector", "text"]
+            )
+        },
+        {
+            "name": "browser_screenshot",
+            "description": "Captura la página activa en PNG y devuelve la ruta del fichero.",
+            "inputSchema": args(json!({"profile": {"type": "string"}}), vec![])
+        }
+    ])
+}
+
+fn tool_text(v: Value, is_error: bool) -> Value {
+    json!({"content": [{"type": "text", "text": v.to_string()}], "isError": is_error})
+}
+
+fn args_of(params: &Value) -> &Value {
+    params.get("arguments").unwrap_or(&Value::Null)
+}
+
+fn str_arg(a: &Value, key: &str) -> Option<String> {
+    a.get(key).and_then(|v| v.as_str()).map(|s| s.to_string())
+}
+
+async fn call_tool(app: &App, params: &Value) -> Result<Value, (i64, String)> {
+    let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
+    let a = args_of(params);
+    let result: Result<Value, String> = match name {
+        "browser_status" => tool_status(app).await,
+        "browser_profiles" => Ok(tool_profiles(app)),
+        "browser_open" => tool_open(app, a).await,
+        "browser_read" => tool_read(app, a).await,
+        "browser_click" => tool_click(app, a).await,
+        "browser_type" => tool_type(app, a).await,
+        "browser_screenshot" => tool_screenshot(app, a).await,
+        _ => return Err((-32602, format!("herramienta desconocida: {name}"))),
+    };
+    Ok(match result {
+        Ok(v) => tool_text(v, false),
+        Err(e) => tool_text(json!({"ok": false, "error": e}), true),
+    })
+}
+
+async fn tool_status(app: &App) -> Result<Value, String> {
+    let exe = browser::resolve_exe(&app.cfg).ok();
+    let mut running = serde_json::Map::new();
+    for (profile, port) in app.launcher.lock().await.clone() {
+        running.insert(profile, json!({"port": port, "alive": browser::port_alive(port).await}));
+    }
+    Ok(json!({
+        "ok": true,
+        "version": VERSION,
+        "data_dir": data_dir().display().to_string(),
+        "config_path": Config::path().display().to_string(),
+        "browser": app.cfg.browser,
+        "browser_exe": exe.map(|p| p.display().to_string()),
+        "default_profile": app.cfg.default_profile,
+        "profiles": app.cfg.known_profiles(),
+        "site_profiles": app.cfg.site_profiles,
+        "running": running
+    }))
+}
+
+fn tool_profiles(app: &App) -> Value {
+    let profiles: Vec<Value> = app
+        .cfg
+        .known_profiles()
+        .into_iter()
+        .map(|p| {
+            let dir = app.cfg.profile_dir(&p);
+            let sitios: Vec<String> = app
+                .cfg
+                .site_profiles
+                .iter()
+                .filter(|(_, v)| **v == p)
+                .map(|(k, _)| k.clone())
+                .collect();
+            json!({"name": p, "dir": dir.display().to_string(), "exists": dir.exists(), "sites": sitios})
+        })
+        .collect();
+    json!({"ok": true, "profiles": profiles, "default_profile": app.cfg.default_profile})
+}
+
+async fn tool_open(app: &App, a: &Value) -> Result<Value, String> {
+    let url = str_arg(a, "url").ok_or("falta 'url'")?;
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err("solo se abren URLs http/https".into());
+    }
+    let profile = str_arg(a, "profile").unwrap_or_else(|| {
+        host_of(&url)
+            .map(|h| app.cfg.profile_for_host(&h))
+            .unwrap_or_else(|| app.cfg.default_profile.clone())
+    });
+    let port = browser::ensure_browser(app, &profile).await?;
+    browser::navigate(port, &url).await?;
+    let max = a.get("max_chars").and_then(|v| v.as_u64()).map(|n| n as usize).unwrap_or(app.cfg.max_chars);
+    let mut page = browser::read_page(port, max).await?;
+    if let Value::Object(ref mut m) = page {
+        m.insert("ok".into(), json!(true));
+        m.insert("profile".into(), json!(profile));
+        m.insert("port".into(), json!(port));
+    }
+    Ok(page)
+}
+
+async fn tool_read(app: &App, a: &Value) -> Result<Value, String> {
+    let port = browser::active_port(app, str_arg(a, "profile").as_deref()).await?;
+    let max = a.get("max_chars").and_then(|v| v.as_u64()).map(|n| n as usize).unwrap_or(app.cfg.max_chars);
+    let mut page = browser::read_page(port, max).await?;
+    if let Value::Object(ref mut m) = page {
+        m.insert("ok".into(), json!(true));
+        m.insert("port".into(), json!(port));
+    }
+    Ok(page)
+}
+
+async fn tool_click(app: &App, a: &Value) -> Result<Value, String> {
+    let selector = str_arg(a, "selector").ok_or("falta 'selector'")?;
+    let port = browser::active_port(app, str_arg(a, "profile").as_deref()).await?;
+    browser::click(port, &selector).await
+}
+
+async fn tool_type(app: &App, a: &Value) -> Result<Value, String> {
+    let selector = str_arg(a, "selector").ok_or("falta 'selector'")?;
+    let text = str_arg(a, "text").ok_or("falta 'text'")?;
+    let clear = a.get("clear").and_then(|v| v.as_bool()).unwrap_or(false);
+    let port = browser::active_port(app, str_arg(a, "profile").as_deref()).await?;
+    browser::type_text(port, &selector, &text, clear).await
+}
+
+async fn tool_screenshot(app: &App, a: &Value) -> Result<Value, String> {
+    let port = browser::active_port(app, str_arg(a, "profile").as_deref()).await?;
+    let path = browser::screenshot(port).await?;
+    Ok(json!({"ok": true, "path": path.display().to_string()}))
+}

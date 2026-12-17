@@ -1,0 +1,74 @@
+# MCP Browser Bridge
+
+Tu navegador. Tus cuentas. Un solo puente para tu agente y para ti.
+
+Aplicación de escritorio en Rust que abre **tu** navegador (Chrome, Edge, Brave o Chromium) con
+**tu** perfil y **tu** sesión, y expone la página como herramientas MCP: abrir, leer, hacer clic,
+escribir y capturar. El navegador y el perfil de cada sitio se configuran por el usuario; cada
+perfil es una cuenta con su sesión ya iniciada.
+
+## Uso
+
+```
+mcp-browser-bridge mcp      servidor MCP por stdio (para tu cliente MCP)
+mcp-browser-bridge web      versión web con login y plan de pago
+mcp-browser-bridge status   estado y configuración
+mcp-browser-bridge --version
+```
+
+Ejemplo de configuración en un cliente MCP:
+
+```json
+{
+  "mcpServers": {
+    "browser": {
+      "command": "<ruta-del-ejecutable>",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+## Configuración
+
+Archivo `config.json` en la carpeta de datos de la aplicación (`%LOCALAPPDATA%\mcp-browser-bridge`
+en Windows; se puede cambiar con la variable `MBB_DATA_DIR`):
+
+```json
+{
+  "browser": "auto",
+  "browser_path": null,
+  "default_profile": "default",
+  "profiles": { "trabajo": "trabajo" },
+  "site_profiles": { "ebay.com": "trabajo" },
+  "max_chars": 100000
+}
+```
+
+- `browser`: `auto`, `chrome`, `edge`, `brave` o `chromium` (o ruta en `browser_path`).
+- `profiles`: perfil/cuenta → carpeta de datos del navegador (absoluta o relativa a `profiles/`).
+- `site_profiles`: host → perfil/cuenta; al abrir un sitio se usa el perfil asignado.
+- El navegador se lanza con `--remote-debugging-port` y su propio `--user-data-dir`; no se inyectan
+  cookies ni credenciales.
+
+## Herramientas MCP
+
+| Herramienta | Qué hace |
+|---|---|
+| `browser_status` | Estado, navegador detectado, perfiles y pestañas abiertas |
+| `browser_profiles` | Perfiles (cuentas) configurados y sitios asignados |
+| `browser_open` | Abre una URL con el perfil/cuenta indicado y devuelve el texto de la página |
+| `browser_read` | URL, título y texto visible de la página activa |
+| `browser_click` | Clic en un selector CSS |
+| `browser_type` | Escribe en un campo (input, textarea o contenteditable) |
+| `browser_screenshot` | Captura la página en PNG y devuelve la ruta |
+
+## Versión web
+
+`mcp-browser-bridge web` sirve una web con registro/login, sesión por cookie y plan gratuito/de
+pago. Variables: `MBB_WEB_ADDR` (por defecto `127.0.0.1:8090`), `MBB_WEB_DB`, `MBB_CHECKOUT_URL`
+(enlace de pago) y `MBB_PAID_CODE` (código de activación del plan de pago).
+
+## Licencia
+
+Comercial propietaria / EULA, titular **Ajotaz**. Ver [LICENSE](LICENSE).

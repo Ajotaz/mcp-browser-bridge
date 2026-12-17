@@ -1,0 +1,23 @@
+[package]
+name = "mcp-browser-bridge"
+version = "0.1.0"
+edition = "2021"
+description = "Turns your own browser and your own accounts into an MCP tool."
+license-file = "LICENSE"
+
+[[bin]]
+name = "mcp-browser-bridge"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "net", "process", "time", "fs", "sync"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio-tungstenite = "0.30"
+futures-util = "0.3"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
+axum = "0.8"
+rusqlite = { version = "0.44", features = ["bundled"] }
+argon2 = "0.6"
+sha2 = "0.10"

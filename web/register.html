@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crear cuenta · MCP Browser Bridge</title>
+<style>
+  body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 0; background: #0f1115; color: #e8eaf0; }
+  main { max-width: 420px; margin: 60px auto; padding: 0 20px; }
+  input { width: 100%; box-sizing: border-box; padding: 10px 12px; margin: 8px 0; border-radius: 9px; border: 1px solid #2a3142; background: #171a22; color: #e8eaf0; }
+  button { width: 100%; padding: 11px; margin-top: 10px; border: 0; border-radius: 10px; background: #2f6fed; color: #fff; font-size: 1rem; cursor: pointer; }
+  #msg { color: #ff8a8a; min-height: 20px; margin-top: 10px; }
+  a { color: #9ecbff; }
+</style>
+</head>
+<body>
+<main>
+  <h2>Crear cuenta</h2>
+  <input id="email" type="email" placeholder="email" autocomplete="email">
+  <input id="password" type="password" placeholder="contraseña (mínimo 8)" autocomplete="new-password">
+  <button onclick="crear()">Crear cuenta</button>
+  <div id="msg"></div>
+  <p>¿Ya tienes cuenta? <a href="/login">Iniciar sesión</a></p>
+</main>
+<script>
+async function crear() {
+  const msg = document.getElementById('msg');
+  msg.textContent = '';
+  try {
+    const r = await fetch('/api/register', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ email: document.getElementById('email').value, password: document.getElementById('password').value }) });
+    const j = await r.json();
+    if (!r.ok) { msg.textContent = j.error || 'No se pudo crear la cuenta'; return; }
+    location.href = '/app';
+  } catch (e) { msg.textContent = 'Error de red'; }
+}
+</script>
+</body>
+</html>

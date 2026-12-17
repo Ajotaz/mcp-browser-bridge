@@ -1,0 +1,382 @@
+use crate::config::{data_dir, Config};
+use crate::App;
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_tungstenite::tungstenite::Message;
+
+/// Busca el ejecutable del navegador según la configuración.
+pub fn resolve_exe(cfg: &Config) -> Result<PathBuf, String> {
+    if let Some(p) = &cfg.browser_path {
+        let p = PathBuf::from(p);
+        if p.exists() {
+            return Ok(p);
+        }
+        return Err(format!("browser_path no existe: {}", p.display()));
+    }
+    let names: Vec<&str> = match cfg.browser.to_ascii_lowercase().as_str() {
+        "chrome" => vec!["chrome"],
+        "edge" => vec!["edge"],
+        "brave" => vec!["brave"],
+        "chromium" => vec!["chromium"],
+        _ => vec!["chrome", "edge", "brave", "chromium"],
+    };
+    for n in names {
+        if let Some(p) = find_exe(n) {
+            return Ok(p);
+        }
+    }
+    Err(format!(
+        "no se encontró un navegador compatible ({}) en este equipo; define browser_path en la configuración",
+        cfg.browser
+    ))
+}
+
+fn find_exe(name: &str) -> Option<PathBuf> {
+    if cfg!(windows) {
+        let rel = match name {
+            "chrome" => r"Google\Chrome\Application\chrome.exe",
+            "edge" => r"Microsoft\Edge\Application\msedge.exe",
+            "brave" => r"BraveSoftware\Brave-Browser\Application\brave.exe",
+            "chromium" => r"Chromium\Application\chrome.exe",
+            _ => return None,
+        };
+        let mut bases: Vec<PathBuf> = Vec::new();
+        for var in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+            if let Some(b) = std::env::var_os(var) {
+                bases.push(PathBuf::from(b).join(rel));
+            }
+        }
+        if let Some(p) = bases.into_iter().find(|p| p.exists()) {
+            return Some(p);
+        }
+        return None;
+    }
+    let bin = match name {
+        "chrome" => "google-chrome",
+        "edge" => "microsoft-edge",
+        "brave" => "brave-browser",
+        "chromium" => "chromium",
+        _ => return None,
+    };
+    if cfg!(target_os = "macos") {
+        let p = match name {
+            "chrome" => "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "edge" => "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "brave" => "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+            "chromium" => "/Applications/Chromium.app/Contents/MacOS/Chromium",
+            _ => return None,
+        };
+        return if std::path::Path::new(p).exists() { Some(PathBuf::from(p)) } else { None };
+    }
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let p = dir.join(bin);
+            if p.exists() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+fn puerto_libre() -> u16 {
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .unwrap_or(9222)
+}
+
+async fn http_get(port: u16, path: &str) -> Result<String, String> {
+    let fut = async {
+        let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .map_err(|e| e.to_string())?;
+        let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+        s.write_all(req.as_bytes()).await.map_err(|e| e.to_string())?;
+        let mut buf: Vec<u8> = Vec::new();
+        let mut tmp = [0u8; 4096];
+        let mut header_end: Option<usize> = None;
+        let mut content_length: Option<usize> = None;
+        let mut chunked = false;
+        loop {
+            let n = s.read(&mut tmp).await.map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&tmp[..n]);
+            if header_end.is_none() {
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    header_end = Some(pos + 4);
+                    let head = String::from_utf8_lossy(&buf[..pos]).to_ascii_lowercase();
+                    for line in head.lines() {
+                        if let Some(v) = line.strip_prefix("content-length:") {
+                            content_length = v.trim().parse().ok();
+                        }
+                        if line.contains("transfer-encoding:") && line.contains("chunked") {
+                            chunked = true;
+                        }
+                    }
+                }
+            }
+            if let Some(he) = header_end {
+                let body = &buf[he..];
+                if chunked {
+                    if let Some(txt) = decode_chunked(&String::from_utf8_lossy(body)) {
+                        return Ok(txt);
+                    }
+                } else if let Some(cl) = content_length {
+                    if body.len() >= cl {
+                        return Ok(String::from_utf8_lossy(&body[..cl]).to_string());
+                    }
+                }
+            }
+        }
+        match header_end {
+            Some(he) => Ok(String::from_utf8_lossy(&buf[he..]).to_string()),
+            None => Err("respuesta HTTP inválida".into()),
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), fut)
+        .await
+        .map_err(|_| "timeout del navegador".to_string())?
+}
+
+/// Devuelve Some(texto) si el cuerpo chunked está completo; None si falta por leer.
+fn decode_chunked(mut body: &str) -> Option<String> {
+    let mut out = String::new();
+    loop {
+        let (line, rest) = body.split_once("\r\n")?;
+        let size = usize::from_str_radix(line.trim().split(';').next().unwrap_or(""), 16).ok()?;
+        if size == 0 {
+            return Some(out);
+        }
+        if rest.len() < size + 2 {
+            return None;
+        }
+        out.push_str(&rest[..size]);
+        body = &rest[size + 2..];
+    }
+}
+
+pub async fn port_alive(port: u16) -> bool {
+    http_get(port, "/json/version").await.is_ok()
+}
+
+/// Arranca el navegador con el perfil indicado (si no está ya abierto con depuración).
+pub async fn ensure_browser(app: &App, profile: &str) -> Result<u16, String> {
+    {
+        let guard = app.launcher.lock().await;
+        if let Some(port) = guard.get(profile).copied() {
+            drop(guard);
+            if port_alive(port).await {
+                app.active
+                    .lock()
+                    .await
+                    .replace((profile.to_string(), port));
+                return Ok(port);
+            }
+        }
+    }
+    let exe = resolve_exe(&app.cfg)?;
+    let dir = app.cfg.profile_dir(profile);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("no se pudo crear {}: {e}", dir.display()))?;
+    let port = puerto_libre();
+    let mut cmd = tokio::process::Command::new(&exe);
+    cmd.arg(format!("--user-data-dir={}", dir.display()))
+        .arg(format!("--remote-debugging-port={port}"))
+        .args([
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-features=Translate",
+            "--remote-allow-origins=*",
+            "--window-size=1280,900",
+            "about:blank",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd.spawn()
+        .map_err(|e| format!("no se pudo abrir el navegador: {e}"))?;
+    for _ in 0..80 {
+        if port_alive(port).await {
+            app.launcher.lock().await.insert(profile.to_string(), port);
+            app.active
+                .lock()
+                .await
+                .replace((profile.to_string(), port));
+            return Ok(port);
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    Err(format!(
+        "el navegador no abrió el puerto de depuración ({port}); si ese perfil ya estaba abierto sin depuración, ciérralo y reintenta"
+    ))
+}
+
+/// Devuelve el puerto activo (perfil indicado, o el último usado, o el perfil por defecto).
+pub async fn active_port(app: &App, profile: Option<&str>) -> Result<u16, String> {
+    if let Some(p) = profile {
+        return ensure_browser(app, p).await;
+    }
+    if let Some((_, port)) = app.active.lock().await.clone() {
+        if port_alive(port).await {
+            return Ok(port);
+        }
+    }
+    let perfil = app.cfg.default_profile.clone();
+    ensure_browser(app, &perfil).await
+}
+
+async fn page_ws(port: u16) -> Result<String, String> {
+    let body = http_get(port, "/json/list").await?;
+    let list: Vec<Value> = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    let target = list
+        .iter()
+        .find(|t| {
+            t.get("type").and_then(|v| v.as_str()) == Some("page")
+                && t.get("webSocketDebuggerUrl").and_then(|v| v.as_str()).is_some()
+        })
+        .ok_or("el navegador no tiene una pestaña de página")?;
+    Ok(target["webSocketDebuggerUrl"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string())
+}
+
+async fn cdp_send(ws_url: &str, method: &str, params: Value) -> Result<Value, String> {
+    let fut = async {
+        let (mut ws, _) = tokio_tungstenite::connect_async(ws_url)
+            .await
+            .map_err(|e| format!("CDP connect: {e}"))?;
+        let msg = json!({"id": 1, "method": method, "params": params});
+        ws.send(Message::Text(msg.to_string().into()))
+            .await
+            .map_err(|e| format!("CDP send: {e}"))?;
+        let mut n = 0;
+        loop {
+            n += 1;
+            if n > 500 {
+                return Err("CDP sin respuesta".into());
+            }
+            let Some(item) = ws.next().await else {
+                return Err("CDP cerrado".into());
+            };
+            let m = item.map_err(|e| format!("CDP recv: {e}"))?;
+            if let Message::Text(t) = m {
+                if let Ok(v) = serde_json::from_str::<Value>(t.as_str()) {
+                    if v.get("id").and_then(|x| x.as_u64()) == Some(1) {
+                        if let Some(err) = v.get("error") {
+                            return Err(format!("CDP: {err}"));
+                        }
+                        return Ok(v.get("result").cloned().unwrap_or(Value::Null));
+                    }
+                }
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), fut)
+        .await
+        .map_err(|_| "timeout CDP".to_string())?
+}
+
+async fn eval(port: u16, expression: &str) -> Result<Value, String> {
+    let ws = page_ws(port).await?;
+    let res = cdp_send(
+        &ws,
+        "Runtime.evaluate",
+        json!({"expression": expression, "returnByValue": true, "awaitPromise": true}),
+    )
+    .await?;
+    if let Some(det) = res.get("exceptionDetails") {
+        let texto = det
+            .get("exception")
+            .and_then(|e| e.get("description"))
+            .and_then(|v| v.as_str())
+            .or_else(|| det.get("text").and_then(|v| v.as_str()))
+            .unwrap_or("excepción en la página");
+        return Err(format!("JS: {texto}"));
+    }
+    Ok(res
+        .get("result")
+        .and_then(|r| r.get("value"))
+        .cloned()
+        .unwrap_or(Value::Null))
+}
+
+fn js_string(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string())
+}
+
+/// Navega la pestaña activa a la URL y espera a que el documento esté listo.
+pub async fn navigate(port: u16, url: &str) -> Result<(), String> {
+    let ws = page_ws(port).await?;
+    let _ = cdp_send(&ws, "Page.enable", json!({})).await;
+    cdp_send(&ws, "Page.navigate", json!({"url": url})).await?;
+    for _ in 0..60 {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let estado = eval(port, "document.readyState").await.unwrap_or(Value::Null);
+        if estado.as_str() == Some("complete") {
+            return Ok(());
+        }
+    }
+    Err("la página no terminó de cargar a tiempo".into())
+}
+
+/// Lee URL, título y texto visible de la página activa.
+pub async fn read_page(port: u16, max_chars: usize) -> Result<Value, String> {
+    let expr = format!(
+        "(function(){{var t=document.body?document.body.innerText:'';var m={};return JSON.stringify({{url:location.href,title:document.title,text:t.slice(0,m),truncated:t.length>m}});}})()",
+        max_chars
+    );
+    let raw = eval(port, &expr).await?;
+    let s = raw.as_str().unwrap_or("{}");
+    serde_json::from_str(s).map_err(|e| format!("respuesta de página inválida: {e}"))
+}
+
+pub async fn click(port: u16, selector: &str) -> Result<Value, String> {
+    let sel = js_string(selector);
+    let expr = format!(
+        "(function(){{var el=document.querySelector({sel});if(!el)return JSON.stringify({{ok:false,error:'selector no encontrado'}});el.scrollIntoView({{block:'center'}});el.click();return JSON.stringify({{ok:true,tag:el.tagName}});}})()"
+    );
+    let raw = eval(port, &expr).await?;
+    serde_json::from_str(raw.as_str().unwrap_or("{}")).map_err(|e| e.to_string())
+}
+
+pub async fn type_text(port: u16, selector: &str, text: &str, clear: bool) -> Result<Value, String> {
+    let sel = js_string(selector);
+    let expr = format!(
+        "(function(){{var el=document.querySelector({sel});if(!el)return JSON.stringify({{ok:false,error:'selector no encontrado'}});el.scrollIntoView({{block:'center'}});el.focus();if({clear}){{if('value' in el){{var proto=el instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;var setter=Object.getOwnPropertyDescriptor(proto,'value');if(setter&&setter.set){{setter.set.call(el,'');}}else{{el.value='';}}el.dispatchEvent(new Event('input',{{bubbles:true}}));}}else{{el.textContent='';}}}}return JSON.stringify({{ok:true}});}})()",
+        clear = if clear { "true" } else { "false" }
+    );
+    let raw = eval(port, &expr).await?;
+    let preparado: Value = serde_json::from_str(raw.as_str().unwrap_or("{}")).map_err(|e| e.to_string())?;
+    if preparado.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        return Ok(preparado);
+    }
+    let ws = page_ws(port).await?;
+    cdp_send(&ws, "Input.insertText", json!({"text": text})).await?;
+    Ok(json!({"ok": true, "inserted": text.chars().count()}))
+}
+
+/// Captura la página en PNG y devuelve la ruta guardada.
+pub async fn screenshot(port: u16) -> Result<PathBuf, String> {
+    use base64::Engine as _;
+    let ws = page_ws(port).await?;
+    let res = cdp_send(&ws, "Page.captureScreenshot", json!({"format": "png"})).await?;
+    let b64 = res
+        .get("data")
+        .and_then(|v| v.as_str())
+        .ok_or("la captura vino vacía")?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .map_err(|e| e.to_string())?;
+    let dir = data_dir().join("screenshots");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{}.png", uuid::Uuid::new_v4()));
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    Ok(path)
+}
